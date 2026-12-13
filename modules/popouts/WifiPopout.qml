@@ -7,89 +7,735 @@ import "../../services"
 
 Scope {
     id: root
-    property var wifi: Networking.devices.values.filter(d => d.type === DeviceType.Wifi).find(d => d.connected)
+
+    IpcHandler {
+        target: "wifi"
+        function toggle(): void { Popouts.toggleWifi(); }
+    }
+
+    readonly property bool mockMode: Quickshell.env("ELIX_WIFI_MOCK") === "1"
+        || !Networking.devices.values.some(d => d.type === DeviceType.Wifi)
+    property bool mockWifiEnabled: true
+    property var mockNetworks: []
+    property var mockWifi: null
+    property var mockPending: null
+    property var wifi: root.mockMode ? root.mockWifi
+        : Networking.devices.values.filter(d => d.type === DeviceType.Wifi).find(d => d.connected)
         ?? Networking.devices.values.filter(d => d.type === DeviceType.Wifi)[0] ?? null
     property var sorted: []
+    property var nodeBySsid: Object.create(null)
+    property var graphNodes: []
+    property real graphPanX: 0
+    property real graphPanY: 0
+    property real graphPanVelocityX: 0
+    property real graphPanVelocityY: 0
+    property real graphZoom: Theme.wifiGraphZoomDefault
+    property bool graphPanning: false
+    property bool viewResetting: false
+    property real panPointerX: 0
+    property real panPointerY: 0
+    property real panLastPointerX: 0
+    property real panLastPointerY: 0
+    property real panStartX: 0
+    property real panStartY: 0
+    property var hoveredNode: null
     property var asking: null
     property var connecting: null
     property string connectionError: ""
+    property var connectionErrorNode: null
+    property var menuNode: null
+    property real menuX: 0
+    property real menuY: 0
+    property string menuPassword: ""
+    property bool passwordVisible: false
+    property var linkedNode: null
+    property real connectedLinkProgress: 0
     property var linkDetails: ({})
+    property string distroId: ""
+    property var distroIdLike: []
+    property string distroGlyph: "\uf109"
+    property string deviceName: ""
+    property bool initialized: false
     readonly property var connectedNet: root.sorted.find(n => n.connected) ?? null
+    readonly property bool wifiEnabled: root.mockMode ? root.mockWifiEnabled : Networking.wifiEnabled
 
-    onConnectedNetChanged: refreshDetails()
+    Behavior on graphZoom {
+        enabled: !root.viewResetting
+        NumberAnimation { duration: Theme.wifiGraphZoomDuration; easing.type: Easing.OutCubic }
+    }
 
-    onWifiChanged: refresh()
+    Behavior on connectedLinkProgress {
+        NumberAnimation { duration: Theme.wifiConnectedLinkDuration; easing.type: Easing.OutCubic }
+    }
+
+    ParallelAnimation {
+        id: resetGraphAnimation
+        NumberAnimation { target: root; property: "graphPanX"; to: 0; duration: Theme.wifiGraphResetDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "graphPanY"; to: 0; duration: Theme.wifiGraphResetDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { target: root; property: "graphZoom"; to: Theme.wifiGraphZoomDefault; duration: Theme.wifiGraphResetDuration; easing.type: Easing.OutCubic }
+        onFinished: root.viewResetting = false
+    }
+
+    onConnectedNetChanged: {
+        root.linkDetails = ({});
+        if (root.connectedNet) {
+            root.linkedNode = root.nodeBySsid[root.connectedNet.name] ?? null;
+            root.connectedLinkProgress = 1;
+        } else {
+            root.connectedLinkProgress = 0;
+        }
+        if (detailsProc.running) detailsProc.running = false;
+        refreshDetails();
+    }
+    onWifiChanged: if (root.initialized) refresh()
+    onMockModeChanged: {
+        if (root.initialized) {
+            if (root.mockMode && root.mockNetworks.length === 0) root.initMockNetworks();
+            refresh();
+        }
+    }
 
     function refresh() {
         const best = {};
-        for (const n of root.wifi?.networks.values ?? []) {
-            if (!n.name) continue;
-            const b = best[n.name];
-            if (!b || n.connected || (!b.connected && n.signalStrength > b.signalStrength))
-                best[n.name] = n;
+        for (const network of root.wifi?.networks.values ?? []) {
+            if (!network.name) continue;
+            const current = best[network.name];
+            if (!current || network.connected || (!current.connected && network.signalStrength > current.signalStrength))
+                best[network.name] = network;
         }
-        const names = Object.keys(best).sort((x, y) => {
-            const a = best[x], b = best[y];
+
+        const names = Object.keys(best).sort((left, right) => {
+            const a = best[left], b = best[right];
             return (b.connected - a.connected) || (b.known - a.known) || (b.signalStrength - a.signalStrength);
         });
-        root.sorted = names.map(n => best[n]);
+        root.sorted = names.map(name => best[name]);
+
+        const activeNodes = [];
+        for (const network of root.sorted) {
+            let node = root.nodeBySsid[network.name];
+            if (!node) {
+                const spread = root.scatterFor(network.name, root.sorted.length);
+                node = wifiNodeComponent.createObject(nodeLayer, {
+                    ssid: network.name,
+                    spreadX: spread.x,
+                    spreadY: spread.y,
+                    graphAreaItem: graphArea,
+                });
+                if (!node) continue;
+                node.anchorX = root.anchorXFor(node, node.spreadX, node.spreadY);
+                node.anchorY = root.anchorYFor(node, node.spreadX, node.spreadY);
+                node.positionX = node.anchorX;
+                node.positionY = node.anchorY;
+                root.nodeBySsid[network.name] = node;
+            }
+
+            node.signalStrength = Math.max(0, Math.min(1, network.signalStrength ?? 0));
+            node.known = network.known;
+            node.connected = network.connected;
+            node.network = network;
+            node.anchorX = root.anchorXFor(node, node.spreadX, node.spreadY);
+            node.anchorY = root.anchorYFor(node, node.spreadX, node.spreadY);
+            if (node.connected) root.clampConnectedNode(node);
+            node.visible = true;
+            activeNodes.push(node);
+        }
+
+        for (const name in root.nodeBySsid) {
+            const node = root.nodeBySsid[name];
+            if (!activeNodes.includes(node)) node.visible = false;
+        }
+
+        root.graphNodes = activeNodes;
+        if (root.connectedNet) {
+            root.linkedNode = root.nodeBySsid[root.connectedNet.name] ?? null;
+            root.connectedLinkProgress = 1;
+        }
+        if (root.connecting && root.connecting.connected) {
+            connectionTimeout.stop();
+            root.connecting = null;
+            root.connectionError = "";
+            root.connectionErrorNode = null;
+            root.menuPassword = "";
+        }
+        root.positionNodeMenu();
+        if (graphCanvas) graphCanvas.requestPaint();
     }
 
-    function secured(net) {
-        return net.security !== WifiSecurityType.Open && net.security !== WifiSecurityType.Owe;
+    function hashSsid(ssid) {
+        let hash = 2166136261;
+        for (let i = 0; i < ssid.length; i++)
+            hash = Math.imul(hash ^ ssid.charCodeAt(i), 16777619) >>> 0;
+        return hash >>> 0;
     }
 
-    function connect(net) {
-        if (net.connected) return;
+    function scatterFor(ssid, count) {
+        const hash = root.hashSsid(ssid);
+        const angle = (hash / 4294967296) * Math.PI * 2;
+        const radialSeed = ((hash >>> 16) & 65535) / 65535;
+        const countProgress = Math.max(0, Math.min(1, (count - 2) / 16));
+        const nearRadius = Theme.wifiGraphNearRadius / Theme.wifiGraphScatterUnit;
+        const radius = nearRadius + countProgress * (Theme.wifiGraphWideSpread - nearRadius)
+            * (0.76 + radialSeed * 0.48);
+        return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+    }
+
+    function panLimitX(scale) {
+        return Theme.wifiGraphPanReach + Math.max(0, graphArea.width * (scale - 1) / 2);
+    }
+
+    function panLimitY(scale) {
+        return Theme.wifiGraphPanReach + Math.max(0, graphArea.height * (scale - 1) / 2);
+    }
+
+    function elasticPan(value, limit) {
+        if (value > limit)
+            return limit + Math.min(Theme.wifiGraphPanElasticMax, (value - limit) * Theme.wifiGraphPanElasticResistance);
+        if (value < -limit)
+            return -limit - Math.min(Theme.wifiGraphPanElasticMax, (-limit - value) * Theme.wifiGraphPanElasticResistance);
+        return value;
+    }
+
+    function zoomAt(cursorX, cursorY, wheelDelta) {
+        if (wheelDelta === 0) return;
+        if (root.viewResetting) {
+            resetGraphAnimation.stop();
+            root.viewResetting = false;
+        }
+        const direction = wheelDelta > 0 ? 1 : -1;
+        const nextZoom = Math.max(Theme.wifiGraphZoomMin, Math.min(Theme.wifiGraphZoomMax,
+            Math.round((root.graphZoom + direction * Theme.wifiGraphZoomStep) * 100) / 100));
+        if (nextZoom === root.graphZoom) return;
+        root.closeNodeMenu();
+        const centerX = graphArea.width / 2;
+        const centerY = graphArea.height / 2;
+        const worldX = (cursorX - root.graphPanX - centerX) / root.graphZoom + centerX;
+        const worldY = (cursorY - root.graphPanY - centerY) / root.graphZoom + centerY;
+        root.graphPanX = root.elasticPan(cursorX - centerX - (worldX - centerX) * nextZoom,
+            root.panLimitX(nextZoom));
+        root.graphPanY = root.elasticPan(cursorY - centerY - (worldY - centerY) * nextZoom,
+            root.panLimitY(nextZoom));
+        root.graphPanVelocityX = 0;
+        root.graphPanVelocityY = 0;
+        root.graphZoom = nextZoom;
+    }
+
+    function positionNodeMenu() {
+        if (!root.menuNode || !root.menuNode.visible || !graphArea || !nodeMenu) return;
+        const dot = root.menuNode.mapToItem(graphArea, root.menuNode.width / 2, root.menuNode.dotDiameter / 2);
+        const margin = Theme.wifiNodeMenuEdgeMargin;
+        const gap = Theme.wifiNodeMenuOffset;
+        const right = dot.x + gap;
+        const left = dot.x - gap - nodeMenu.width;
+        const fitsRight = right + nodeMenu.width <= graphArea.width - margin;
+        root.menuX = Math.max(margin, Math.min(graphArea.width - nodeMenu.width - margin, fitsRight ? right : left));
+        root.menuY = Math.max(margin, Math.min(graphArea.height - nodeMenu.height - margin, dot.y - nodeMenu.height / 2));
+    }
+
+    function openNodeMenu(node) {
+        if (root.menuNode !== node) {
+            root.menuPassword = "";
+            root.passwordVisible = false;
+            root.connectionError = "";
+            root.connectionErrorNode = null;
+        }
+        root.menuNode = node;
+        Qt.callLater(root.positionNodeMenu);
+    }
+
+    function closeNodeMenu() {
+        root.menuNode = null;
+        root.menuPassword = "";
+        root.passwordVisible = false;
+    }
+
+    function submitMenuPassword() {
+        if (!root.menuNode || root.menuPassword.length < Theme.wifiPasswordMinimumLength) {
+            root.connectionError = "Password must be at least " + Theme.wifiPasswordMinimumLength + " characters";
+            root.connectionErrorNode = root.menuNode;
+            return;
+        }
+        root.connectWithPsk(root.menuNode.network, root.menuPassword);
+    }
+
+    function resetGraphPan() {
+        root.graphPanning = false;
+        root.graphPanX = 0;
+        root.graphPanY = 0;
+        root.graphPanVelocityX = 0;
+        root.graphPanVelocityY = 0;
+    }
+
+    function resetGraphView() {
+        root.graphPanning = false;
+        root.viewResetting = true;
+        root.graphPanVelocityX = 0;
+        root.graphPanVelocityY = 0;
+        resetGraphAnimation.restart();
+        root.positionNodeMenu();
+        graphCanvas.requestPaint();
+    }
+
+    function limitConnectedTether(node, targetX, targetY) {
+        let dx = targetX - graphArea.width / 2;
+        let dy = targetY - graphArea.height / 2;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        const restRadius = Theme.wifiGraphConnectedAnchorRadius;
+        const maxRadius = Theme.wifiGraphConnectedTetherRadius;
+        if (distance > restRadius) {
+            const resistedRadius = Math.min(maxRadius,
+                restRadius + (distance - restRadius) * Theme.wifiGraphTetherResistance);
+            const scale = resistedRadius / distance;
+            dx *= scale;
+            dy *= scale;
+        }
+        node.positionX = graphArea.width / 2 + dx;
+        node.positionY = graphArea.height / 2 + dy;
+        root.clampConnectedNode(node);
+    }
+
+    function clampConnectedTether(node) {
+        let dx = node.positionX - graphArea.width / 2;
+        let dy = node.positionY - graphArea.height / 2;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        const tetherRadius = Theme.wifiGraphConnectedTetherRadius;
+        if (distance <= tetherRadius || distance === 0) return;
+        const scale = tetherRadius / distance;
+        node.positionX = graphArea.width / 2 + dx * scale;
+        node.positionY = graphArea.height / 2 + dy * scale;
+        root.clampConnectedNode(node);
+    }
+
+    function segmentBoxInterval(x1, y1, x2, y2, left, top, right, bottom) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        let start = 0;
+        let end = 1;
+        const p = [-dx, dx, -dy, dy];
+        const q = [x1 - left, right - x1, y1 - top, bottom - y1];
+        for (let i = 0; i < p.length; i++) {
+            if (p[i] === 0) {
+                if (q[i] < 0) return null;
+                continue;
+            }
+            const t = q[i] / p[i];
+            if (p[i] < 0) start = Math.max(start, t);
+            else end = Math.min(end, t);
+            if (start > end) return null;
+        }
+        return [start, end];
+    }
+
+    function drawGraphLine(ctx, x1, y1, x2, y2, maskLabels) {
+        const blocked = [];
+        const linePadding = Theme.wifiGraphLineMaskPadding;
+        const hideLabels = maskLabels !== false;
+        const addMaskRect = (left, top, width, height) => {
+            const interval = root.segmentBoxInterval(x1, y1, x2, y2,
+                left - linePadding, top - linePadding,
+                left + width + linePadding, top + height + linePadding);
+            if (interval) blocked.push(interval);
+        };
+        const mainCenterX = graphArea.width / 2;
+        const mainCenterY = graphArea.height / 2;
+        addMaskRect(mainCenterX - Theme.wifiMainNodeDiameter / 2,
+            mainCenterY - Theme.wifiMainNodeDiameter / 2,
+            Theme.wifiMainNodeDiameter, Theme.wifiMainNodeDiameter);
+        if (hideLabels) {
+            addMaskRect(mainNode.x,
+                mainNode.y + Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap,
+                mainNode.width, Theme.wifiMainLabelHeight);
+        }
+        for (const node of root.graphNodes) {
+            const scale = node.scale;
+            const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
+            const dotSize = node.dotDiameter * scale;
+            const dotCenterY = node.graphY + centerOffset * (1 - scale);
+            addMaskRect(node.graphX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize);
+
+            if (hideLabels) {
+                const labelWidth = node.width * scale;
+                const labelHeight = Theme.wifiNodeLabelHeight * scale;
+                const labelCenterY = node.graphY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
+                addMaskRect(node.graphX - labelWidth / 2, labelCenterY - labelHeight / 2, labelWidth, labelHeight);
+            }
+        }
+        blocked.sort((a, b) => a[0] - b[0]);
+        const merged = [];
+        for (const interval of blocked) {
+            const last = merged[merged.length - 1];
+            if (last && interval[0] <= last[1]) last[1] = Math.max(last[1], interval[1]);
+            else merged.push(interval.slice());
+        }
+        let cursor = 0;
+        const drawPart = (start, end) => {
+            if (end <= start) return;
+            ctx.beginPath();
+            ctx.moveTo(x1 + (x2 - x1) * start, y1 + (y2 - y1) * start);
+            ctx.lineTo(x1 + (x2 - x1) * end, y1 + (y2 - y1) * end);
+            ctx.stroke();
+        };
+        for (const interval of merged) {
+            drawPart(cursor, interval[0]);
+            cursor = Math.max(cursor, interval[1]);
+        }
+        drawPart(cursor, 1);
+    }
+
+    function anchorXFor(node, spreadX, spreadY) {
+        if (!node.connected) return graphArea.width / 2 + spreadX * Theme.wifiGraphScatterUnit;
+        const half = node.width * root.nodeScale(node) / 2;
+        const center = graphArea.width / 2 + spreadX / (Math.sqrt(spreadX * spreadX + spreadY * spreadY) || 1)
+            * Theme.wifiGraphConnectedAnchorRadius;
+        return Math.max(half, Math.min(graphArea.width - half, center));
+    }
+
+    function anchorYFor(node, spreadX, spreadY) {
+        if (!node.connected) return graphArea.height / 2 + spreadY * Theme.wifiGraphScatterUnit;
+        const scale = root.nodeScale(node);
+        const totalHeight = node.height * scale;
+        const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
+        const topExtent = Math.max(0, totalHeight / 2 - centerOffset);
+        const bottomExtent = totalHeight / 2 + centerOffset;
+        const center = graphArea.height / 2 + spreadY / (Math.sqrt(spreadX * spreadX + spreadY * spreadY) || 1)
+            * Theme.wifiGraphConnectedAnchorRadius;
+        return Math.max(topExtent, Math.min(graphArea.height - bottomExtent, center));
+    }
+
+    function nodeScale(node) {
+        return root.hoveredNode === node ? Theme.wifiGraphHoverScale : Theme.wifiNodeDefaultScale;
+    }
+
+    function clampConnectedNode(node) {
+        const scale = root.nodeScale(node);
+        const halfWidth = node.width * scale / 2;
+        const totalHeight = node.height * scale;
+        const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
+        const topExtent = Math.max(0, totalHeight / 2 - centerOffset);
+        const bottomExtent = totalHeight / 2 + centerOffset;
+        const minX = halfWidth;
+        const maxX = graphArea.width - halfWidth;
+        const minY = topExtent;
+        const maxY = graphArea.height - bottomExtent;
+        node.positionX = Math.max(minX, Math.min(maxX, node.positionX));
+        node.positionY = Math.max(minY, Math.min(maxY, node.positionY));
+    }
+
+    function graphFocusOpacity(node) {
+        if (!root.hoveredNode) return node.known || node.connected ? Theme.wifiGraphFullOpacity : Theme.wifiGraphUnknownOpacity;
+        if (node === root.hoveredNode) return Theme.wifiGraphFullOpacity;
+        const dx = node.graphX - root.hoveredNode.graphX;
+        const dy = node.graphY - root.hoveredNode.graphY;
+        const limit = Theme.wifiGraphMeshDistance;
+        return dx * dx + dy * dy < limit * limit ? Theme.wifiGraphFullOpacity : Theme.wifiGraphFadedOpacity;
+    }
+
+    function advancePhysics() {
+        const nodes = root.graphNodes;
+        const radius = Theme.wifiGraphRepulsionDistance;
+        const radiusSquared = radius * radius;
+        for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            if (a.dragging) continue;
+            const springStrength = a.connected ? Theme.wifiGraphConnectedSpringStrength : Theme.wifiGraphSpringStrength;
+            let ax = (a.anchorX - a.positionX) * springStrength;
+            let ay = (a.anchorY - a.positionY) * springStrength;
+            ax += (Math.random() - 0.5) * Theme.wifiGraphWander;
+            ay += (Math.random() - 0.5) * Theme.wifiGraphWander;
+            let mainDx = a.graphX - graphArea.width / 2;
+            let mainDy = a.graphY - graphArea.height / 2;
+            const mainDistanceSquared = mainDx * mainDx + mainDy * mainDy;
+            if (mainDistanceSquared < radiusSquared) {
+                let mainDistance = Math.sqrt(mainDistanceSquared);
+                const mainSeparation = (a.width + mainNode.width) / 2 + Theme.gap;
+                if (mainDistance < mainSeparation) {
+                    if (mainDistance < 0.001) {
+                        mainDx = Math.cos(root.hashSsid(a.ssid));
+                        mainDy = Math.sin(root.hashSsid(a.ssid));
+                        mainDistance = 1;
+                    }
+                    const mainForce = (mainSeparation - mainDistance) * Theme.wifiGraphRepulsionStrength / mainDistance;
+                    ax += mainDx * mainForce;
+                    ay += mainDy * mainForce;
+                }
+            }
+            for (let j = 0; j < nodes.length; j++) {
+                if (i === j) continue;
+                const b = nodes[j];
+                let dx = a.graphX - b.graphX;
+                let dy = a.graphY - b.graphY;
+                let distanceSquared = dx * dx + dy * dy;
+                if (distanceSquared >= radiusSquared) continue;
+                let distance = Math.sqrt(distanceSquared);
+                const separation = (a.width + b.width) / 2 + Theme.gap;
+                if (distance < separation) {
+                    if (distance < 0.001) {
+                        const angle = ((root.hashSsid(a.ssid) ^ root.hashSsid(b.ssid)) >>> 0) / 4294967296 * Math.PI * 2;
+                        dx = Math.cos(angle);
+                        dy = Math.sin(angle);
+                        distance = 1;
+                    }
+                    const force = (separation - distance) * Theme.wifiGraphRepulsionStrength / distance;
+                    ax += dx * force;
+                    ay += dy * force;
+                }
+            }
+            a.velocityX = Math.max(-Theme.wifiGraphMaxSpeed, Math.min(Theme.wifiGraphMaxSpeed,
+                (a.velocityX + ax) * Theme.wifiGraphDamping));
+            a.velocityY = Math.max(-Theme.wifiGraphMaxSpeed, Math.min(Theme.wifiGraphMaxSpeed,
+                (a.velocityY + ay) * Theme.wifiGraphDamping));
+            a.positionX += a.velocityX;
+            a.positionY += a.velocityY;
+            if (a.connected) {
+                root.clampConnectedTether(a);
+            }
+        }
+        if (!root.graphPanning && !root.viewResetting) {
+            const limitX = root.panLimitX(root.graphZoom);
+            const limitY = root.panLimitY(root.graphZoom);
+            if (root.graphPanX > limitX)
+                root.graphPanVelocityX += (limitX - root.graphPanX) * Theme.wifiGraphPanSpringStrength;
+            else if (root.graphPanX < -limitX)
+                root.graphPanVelocityX += (-limitX - root.graphPanX) * Theme.wifiGraphPanSpringStrength;
+            if (root.graphPanY > limitY)
+                root.graphPanVelocityY += (limitY - root.graphPanY) * Theme.wifiGraphPanSpringStrength;
+            else if (root.graphPanY < -limitY)
+                root.graphPanVelocityY += (-limitY - root.graphPanY) * Theme.wifiGraphPanSpringStrength;
+            root.graphPanVelocityX *= Theme.wifiGraphDamping;
+            root.graphPanVelocityY *= Theme.wifiGraphDamping;
+            root.graphPanX += root.graphPanVelocityX;
+            root.graphPanY += root.graphPanVelocityY;
+            const maxX = limitX + Theme.wifiGraphPanElasticMax;
+            const maxY = limitY + Theme.wifiGraphPanElasticMax;
+            if (Math.abs(root.graphPanX) > maxX) {
+                root.graphPanX = Math.sign(root.graphPanX) * maxX;
+                root.graphPanVelocityX = 0;
+            }
+            if (Math.abs(root.graphPanY) > maxY) {
+                root.graphPanY = Math.sign(root.graphPanY) * maxY;
+                root.graphPanVelocityY = 0;
+            }
+        }
+        root.positionNodeMenu();
+        graphCanvas.requestPaint();
+    }
+
+    function distroGlyphFor(contents) {
+        const glyphs = {
+            arch: "\uf303",
+            ubuntu: "\uf31b",
+            debian: "\uf306",
+            fedora: "\uf30a",
+            nixos: "\uf313",
+            gentoo: "\uf30d",
+            opensuse: "\uf314",
+            linuxmint: "\uf30e",
+            manjaro: "\uf312",
+            pop: "\uf32a",
+            endeavouros: "\uf322",
+            garuda: "\uf337",
+            artix: "\uf31f",
+            void: "\uf32e",
+            alpine: "\uf300",
+            slackware: "\uf318",
+            centos: "\uf304",
+            rhel: "\uf316",
+            kali: "\uf327",
+            elementary: "\uf309",
+            zorin: "\uf32f",
+            solus: "\uf32d",
+            "opensuse-tumbleweed": "\uf37d",
+            "opensuse-leap": "\uf37e",
+        };
+        const lines = contents.split("\n");
+        const valueFor = key => {
+            const line = lines.find(entry => entry.startsWith(key + "="));
+            return line ? line.slice(key.length + 1).trim().replace(/^[\"']|[\"']$/g, "").toLowerCase() : "";
+        };
+        root.distroId = valueFor("ID");
+        root.distroIdLike = valueFor("ID_LIKE").split(/\s+/).filter(Boolean);
+        const aliases = { "opensuse-tumbleweed": "opensuse-tumbleweed", "opensuse-leap": "opensuse-leap", "linuxmint": "linuxmint" };
+        const candidates = [root.distroId, ...root.distroIdLike];
+        for (const candidate of candidates) {
+            const id = aliases[candidate] ?? candidate;
+            if (glyphs[id]) return glyphs[id];
+        }
+        return "\uf109";
+    }
+
+    function detectDistro(contents) {
+        root.distroGlyph = root.distroGlyphFor(contents);
+    }
+
+    function initMockNetworks() {
+        const samples = [
+            ["Aster House", 0.95, true, true, false],
+            ["Cafe Meridian", 0.83, false, false, true],
+            ["Northstar-5G", 0.78, true, false, false],
+            ["Library Guest", 0.71, false, false, false],
+            ["Moss & Mica", 0.68, true, false, false],
+            ["Studio LAN", 0.64, true, false, false],
+            ["Open Air", 0.61, false, false, true],
+            ["Juniper", 0.57, false, false, false],
+            ["Lumen Cafe", 0.53, true, false, false],
+            ["Orchard WiFi", 0.49, false, false, false],
+            ["Guest Network", 0.46, false, false, false],
+            ["Bluebird", 0.43, true, false, false],
+            ["Workshop-2G", 0.40, false, false, false],
+            ["Transit_Free", 0.37, false, false, true],
+            ["Paper Lantern", 0.34, true, false, false],
+            ["Cloudline", 0.31, false, false, false],
+            ["Open Studio", 0.28, false, false, true],
+            ["Faraday Guest", 0.25, false, false, false],
+        ];
+
+        root.mockNetworks = samples.map(sample => ({
+            name: sample[0],
+            signalStrength: sample[1],
+            known: sample[2],
+            connected: sample[3],
+            security: sample[4] ? WifiSecurityType.Open : WifiSecurityType.WpaPsk,
+        }));
+        root.mockWifi = {
+            type: DeviceType.Wifi,
+            name: "elix-mock0",
+            address: "02:00:00:00:00:01",
+            connected: true,
+            scannerEnabled: false,
+            networks: { values: root.mockNetworks },
+        };
+    }
+
+    function secured(network) {
+        return network.security !== WifiSecurityType.Open && network.security !== WifiSecurityType.Owe;
+    }
+
+    function connect(network) {
+        if (network.connected) return;
+        if (root.connecting) return;
+        if (root.secured(network) && !network.known) {
+            root.openNodeMenu(root.nodeBySsid[network.name]);
+            return;
+        }
+        root.connecting = root.nodeBySsid[network.name] ?? null;
         root.connectionError = "";
-        root.connecting = net;
-        if (net.known || !root.secured(net)) {
-            net.connect();
-            connectionTimeout.restart();
-        } else root.asking = net;
+        root.connectionErrorNode = null;
+        connectionTimeout.restart();
+        if (root.mockMode) root.queueMockAction("connect", network, "");
+        else network.connect();
+    }
+
+    function connectWithPsk(network, password) {
+        if (root.connecting || password.length < Theme.wifiPasswordMinimumLength) return;
+        root.connecting = root.nodeBySsid[network.name] ?? null;
+        root.connectionError = "";
+        root.connectionErrorNode = null;
+        connectionTimeout.restart();
+        if (root.mockMode) root.queueMockAction("connect", network, password);
+        else network.connectWithPsk(password);
+    }
+
+    function disconnect(network) {
+        if (root.connecting) return;
+        if (root.mockMode) root.queueMockAction("disconnect", network);
+        else network.disconnect();
+    }
+
+    function forget(network) {
+        if (root.connecting) return;
+        if (root.mockMode) root.queueMockAction("forget", network);
+        else network.forget();
+    }
+
+    function queueMockAction(action, network, password) {
+        root.mockPending = { action: action, network: network, password: password ?? "" };
+        mockActionDelay.restart();
+    }
+
+    function finishMockAction() {
+        const pending = root.mockPending;
+        if (!pending) return;
+
+        if (pending.action === "connect") {
+            if (pending.password === "wrongpass") {
+                connectionTimeout.stop();
+                root.connectionError = "Incorrect password";
+                root.connectionErrorNode = root.nodeBySsid[pending.network.name] ?? null;
+                root.connecting = null;
+            } else {
+                for (const network of root.mockNetworks)
+                    network.connected = network === pending.network;
+                pending.network.known = true;
+            }
+        } else if (pending.action === "disconnect") {
+            pending.network.connected = false;
+        } else if (pending.action === "forget") {
+            pending.network.known = false;
+        }
+
+        root.mockPending = null;
+        root.refresh();
+    }
+
+    function refreshDetails() {
+        if (root.mockMode || !Popouts.wifiOpen || !root.connectedNet || !root.wifi || detailsProc.running) return;
+        detailsProc.command = ["iw", "dev", root.wifi.name, "link"];
+        detailsProc.running = true;
+    }
+
+    Timer {
+        id: mockActionDelay
+        interval: Theme.wifiMockActionDelay
+        onTriggered: root.finishMockAction()
     }
 
     Timer {
         id: connectionTimeout
-        interval: 15000
+        interval: Theme.wifiConnectionTimeout
         onTriggered: {
-            if (root.connecting && !root.connecting.connected) {
-                root.connectionError = "Could not connect. Check the password or try again.";
-                root.connecting = null;
-            }
+            if (!root.connecting) return;
+            root.connectionError = "Connection timed out";
+            root.connectionErrorNode = root.connecting;
+            root.connecting = null;
         }
     }
 
-    function refreshDetails() {
-        if (!Popouts.wifiOpen || !root.connectedNet || !root.wifi || detailsProc.running) return;
-        detailsProc.command = ["sh", "-c", "iw dev \"$1\" link; echo ---; ip -4 -j addr show dev \"$1\"", "sh", root.wifi.name];
-        detailsProc.running = true;
+    Timer {
+        id: graphPhysics
+        interval: Theme.wifiGraphPhysicsInterval
+        repeat: true
+        running: Popouts.wifiOpen
+        onTriggered: root.advancePhysics()
+    }
+
+    Process {
+        id: distroProcess
+        command: ["cat", "/etc/os-release"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.detectDistro(text)
+        }
+    }
+
+    FileView {
+        id: hostnameFile
+        path: "/etc/hostname"
+        printErrors: false
+        onLoaded: root.deviceName = text().trim()
     }
 
     Process {
         id: detailsProc
         stdout: StdioCollector {
             onStreamFinished: {
-                const parts = text.split("---");
-                const iwText = parts[0] ?? "";
-                const ipText = parts[1] ?? "";
-                const out = {};
-                const bssid = /Connected to ([0-9a-f:]{17})/i.exec(iwText);
-                if (bssid) out.bssid = bssid[1].toUpperCase();
-                const freq = /freq:\s*([\d.]+)/.exec(iwText);
-                if (freq) {
-                    const mhz = parseFloat(freq[1]);
-                    out.band = mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : "2.4 GHz";
+                const frequency = /freq:\s*([\d.]+)/.exec(text);
+                if (!frequency) {
+                    root.linkDetails = ({});
+                    return;
                 }
-                const rate = /tx bitrate:\s*([\d.]+)\s*MBit/i.exec(iwText);
-                if (rate) out.speed = rate[1] + " Mbps";
-                try {
-                    const j = JSON.parse(ipText);
-                    out.ip = j[0]?.addr_info?.[0]?.local ?? "";
-                } catch (e) {
-                    out.ip = "";
-                }
-                root.linkDetails = out;
+                const mhz = parseFloat(frequency[1]);
+                root.linkDetails = {
+                    band: mhz >= 5925 ? "6 GHz" : mhz >= 4900 ? "5 GHz" : "2.4 GHz",
+                };
             }
         }
     }
@@ -101,30 +747,21 @@ Scope {
         onTriggered: root.refreshDetails()
     }
 
-    Component.onCompleted: refresh()
-
-    Connections {
-        target: root.wifi?.networks ?? null
-        function onValuesChanged() {
-            root.refresh();
-            if (root.connecting?.connected) {
-                connectionTimeout.stop();
-                root.connecting = null;
-                root.asking = null;
-                root.connectionError = "";
-            }
-        }
+    Component.onCompleted: {
+        if (root.mockMode && root.mockNetworks.length === 0) root.initMockNetworks();
+        root.initialized = true;
+        refresh();
     }
 
     Connections {
-        target: root.connecting
-        function onConnectedChanged() {
-            if (root.connecting?.connected) {
-                connectionTimeout.stop();
-                root.connecting = null;
-                root.asking = null;
-                root.connectionError = "";
-            }
+        target: root.mockMode ? null : root.wifi?.networks ?? null
+        function onValuesChanged() { if (root.initialized) root.refresh(); }
+    }
+
+    Connections {
+        target: Popouts
+        function onWifiOpenChanged() {
+            if (Popouts.wifiOpen) root.resetGraphPan();
         }
     }
 
@@ -137,6 +774,16 @@ Scope {
         anchors { top: true; bottom: true; left: true; right: true }
         color: "transparent"
 
+        Shortcut {
+            sequence: "Escape"
+            context: Qt.WindowShortcut
+            enabled: Popouts.wifiOpen
+            onActivated: {
+                if (root.menuNode) root.closeNodeMenu();
+                else Popouts.closeAll();
+            }
+        }
+
         AttachedPopoutMotion {
             id: panelMotion
             requested: Popouts.wifiOpen
@@ -144,14 +791,11 @@ Scope {
 
         onVisibleChanged: {
             if (visible) {
-                root.asking = null;
                 root.refresh();
                 root.refreshDetails();
                 if (root.wifi) root.wifi.scannerEnabled = true;
-            } else {
-                if (root.wifi) root.wifi.scannerEnabled = false;
-                connectionTimeout.stop();
-                root.connecting = null;
+            } else if (root.wifi) {
+                root.wifi.scannerEnabled = false;
             }
         }
 
@@ -175,8 +819,7 @@ Scope {
             Item {
                 id: popoutSlide
                 width: parent.width
-                height: Theme.popoutHeight
-                y: 0
+                height: Theme.wifiPopoutHeight
             }
         }
 
@@ -188,7 +831,7 @@ Scope {
             anchors.right: parent.right
             y: 0
             anchors.rightMargin: Theme.popoutRight + Theme.radiusPanel
-            width: Theme.popoutWidth
+            width: Theme.wifiPopoutWidth
             height: popoutSlide.height * panelMotion.attachedProgress
             radius: Theme.radiusPanel
             topLeftRadius: 0
@@ -196,227 +839,681 @@ Scope {
             color: Theme.bg
 
             Column {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
+                anchors.fill: parent
                 anchors.margins: Theme.pad
-                height: Theme.popoutHeight - Theme.pad * 2
                 spacing: Theme.gap
-                transform: Translate { y: panelMotion.contentOffset }
 
                 Item {
                     width: parent.width
-                    height: Theme.headerHeight
-                    Text {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Wi-Fi"
-                        color: Theme.text
-                        font.pixelSize: Theme.sizeTitle
-                        font.family: Theme.fontFamily
-                        font.bold: true
-                    }
-                    Text {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Networking.wifiEnabled ? "On" : "Off"
-                        color: Networking.wifiEnabled ? Theme.accent : Theme.muted
-                        font.pixelSize: Theme.sizeLabel
-                        font.family: Theme.fontFamily
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: Networking.wifiEnabled = !Networking.wifiEnabled
-                        }
-                    }
-                }
-
-                Item {
-                    id: detailsBox
-                    visible: root.connectedNet !== null
-                    width: parent.width
-                    height: visible ? detailsCol.implicitHeight : 0
-                    clip: true
+                    height: Theme.wifiHeaderHeight
 
                     Column {
-                        id: detailsCol
-                        width: parent.width
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
                         spacing: Theme.gapSmall
 
                         Text {
-                            visible: !!root.linkDetails.ip
-                            width: parent.width
-                            text: "<font color=\"" + Theme.muted + "\">IP:</font> " + root.linkDetails.ip
+                            text: "Wi-Fi"
                             color: Theme.text
-                            font.pixelSize: Theme.sizeBody
+                            font.pixelSize: Theme.sizeTitle
+                            font.family: Theme.fontFamily
+                            font.bold: true
+                        }
+
+                        Text {
+                            text: root.sorted.length + " networks found"
+                            color: Theme.wifiMuted
+                            font.pixelSize: Theme.sizeSmall
                             font.family: Theme.fontFamily
                         }
-                        Text {
-                            visible: !!root.linkDetails.speed
-                            width: parent.width
-                            text: "<font color=\"" + Theme.muted + "\">Speed:</font> " + root.linkDetails.speed
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeBody
-                            font.family: Theme.fontFamily
+                    }
+
+                    Item {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Theme.wifiToggleHitWidth
+                        height: Theme.wifiToggleHitHeight
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.gapSmall
+
+                            Rectangle {
+                                width: Theme.wifiToggleTrackWidth
+                                height: Theme.wifiToggleTrackHeight
+                                radius: Theme.wifiToggleTrackHeight / 2
+                                color: root.wifiEnabled ? Theme.accent : Theme.wifiToggleOff
+                                anchors.verticalCenter: parent.verticalCenter
+
+                                Rectangle {
+                                    width: Theme.wifiToggleThumbSize
+                                    height: Theme.wifiToggleThumbSize
+                                    radius: Theme.wifiToggleThumbSize / 2
+                                    color: Theme.bg
+                                    y: (parent.height - height) / 2
+                                    x: root.wifiEnabled ? parent.width - width - Theme.wifiToggleInset : Theme.wifiToggleInset
+                                }
+                            }
+
+                            Text {
+                                text: root.wifiEnabled ? "On" : "Off"
+                                color: Theme.accent
+                                font.pixelSize: Theme.sizeSmall
+                                font.family: Theme.fontFamily
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
                         }
-                        Text {
-                            visible: !!root.linkDetails.bssid
-                            width: parent.width
-                            text: "<font color=\"" + Theme.muted + "\">Access point:</font> " + root.linkDetails.bssid
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeBody
-                            font.family: Theme.fontFamily
-                        }
-                        Text {
-                            visible: !!root.linkDetails.band
-                            width: parent.width
-                            text: "<font color=\"" + Theme.muted + "\">Band:</font> " + root.linkDetails.band
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeBody
-                            font.family: Theme.fontFamily
-                        }
-                        Text {
-                            visible: (root.wifi?.address ?? "") !== ""
-                            width: parent.width
-                            text: "<font color=\"" + Theme.muted + "\">MAC:</font> " + (root.wifi?.address ?? "")
-                            color: Theme.text
-                            font.pixelSize: Theme.sizeBody
-                            font.family: Theme.fontFamily
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (root.mockMode) root.mockWifiEnabled = !root.mockWifiEnabled;
+                                else Networking.wifiEnabled = !Networking.wifiEnabled;
+                            }
                         }
                     }
                 }
 
                 Item {
+                    id: graphArea
                     width: parent.width
-                    height: parent.height - Theme.headerHeight - detailsBox.height - Theme.gap * (detailsBox.visible ? 2 : 1)
+                    height: parent.height - Theme.wifiHeaderHeight - Theme.gap
+                    clip: true
 
-                    ListView {
+                    MouseArea {
+                        id: graphPanArea
                         anchors.fill: parent
-                        clip: true
-                        spacing: Theme.gapSmall
-                        model: root.sorted
-                        delegate: Item {
-                            required property var modelData
-                            width: parent.width
-                            height: root.asking === modelData
-                                ? Theme.rowHeight + Theme.gapSmall + Theme.fieldHeight
-                                    + (root.connectionError ? Theme.gapSmall + Theme.sizeTiny + Theme.gapSmall : 0)
-                                : Theme.rowHeight
-
-                            Rectangle {
-                                width: parent.width
-                                height: Theme.rowHeight
-                                radius: Theme.radiusCard
-                                color: modelData.connected ? Theme.card : rowMouse.containsMouse ? Theme.hover : "transparent"
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: Theme.gap
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: modelData.known && !modelData.connected ? Theme.pad + Theme.sizeBody : Theme.gap
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    elide: Text.ElideRight
-                                    text: modelData.name + "  " + Math.round(modelData.signalStrength * 100) + "%"
-                                    color: modelData.connected ? Theme.accent : Theme.text
-                                    font.pixelSize: Theme.sizeBody
-                                    font.family: Theme.fontFamily
-                                }
-                                MouseArea {
-                                    id: rowMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (modelData.connected) modelData.disconnect();
-                                        else root.connect(modelData);
-                                    }
-                                }
-                                Text {
-                                    visible: modelData.known && !modelData.connected
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: Theme.gap
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "\uf00d"
-                                    color: Theme.danger
-                                    font.pixelSize: Theme.sizeBody
-                                    font.family: Theme.iconFontFamily
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        anchors.margins: Theme.px(-6)
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: modelData.forget()
-                                    }
-                                }
+                        z: 0
+                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        onPressed: mouse => {
+                            root.closeNodeMenu();
+                            if (root.viewResetting) {
+                                resetGraphAnimation.stop();
+                                root.viewResetting = false;
                             }
+                            root.graphPanning = true;
+                            root.panPointerX = mouse.x;
+                            root.panPointerY = mouse.y;
+                            root.panLastPointerX = mouse.x;
+                            root.panLastPointerY = mouse.y;
+                            root.panStartX = root.graphPanX;
+                            root.panStartY = root.graphPanY;
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed) return;
+                            const dx = mouse.x - root.panPointerX;
+                            const dy = mouse.y - root.panPointerY;
+                            const moveX = mouse.x - root.panLastPointerX;
+                            const moveY = mouse.y - root.panLastPointerY;
+                            root.graphPanX = root.elasticPan(root.panStartX + dx, root.panLimitX(root.graphZoom));
+                            root.graphPanY = root.elasticPan(root.panStartY + dy, root.panLimitY(root.graphZoom));
+                            root.graphPanVelocityX = Math.max(-Theme.wifiGraphPanMaxSpeed, Math.min(Theme.wifiGraphPanMaxSpeed,
+                                moveX * Theme.wifiGraphThrowFactor));
+                            root.graphPanVelocityY = Math.max(-Theme.wifiGraphPanMaxSpeed, Math.min(Theme.wifiGraphPanMaxSpeed,
+                                moveY * Theme.wifiGraphThrowFactor));
+                            root.panLastPointerX = mouse.x;
+                            root.panLastPointerY = mouse.y;
+                            graphCanvas.requestPaint();
+                        }
+                        onReleased: {
+                            root.graphPanning = false;
+                            root.graphPanVelocityX *= Theme.wifiGraphReleaseFactor;
+                            root.graphPanVelocityY *= Theme.wifiGraphReleaseFactor;
+                        }
+                        onCanceled: root.graphPanning = false
+                        onDoubleClicked: root.resetGraphView()
+                    }
 
-                            Rectangle {
-                                visible: root.asking === modelData
-                                y: Theme.rowHeight + Theme.gapSmall
-                                width: parent.width
-                                height: Theme.fieldHeight
-                                radius: Theme.radiusCard
-                                color: Theme.card
-                                TextInput {
-                                    id: field
-                                    anchors.fill: parent
-                                    anchors.margins: Theme.gapSmall
-                                    color: Theme.text
-                                    font.pixelSize: Theme.sizeBody
-                                    font.family: Theme.fontFamily
-                                    echoMode: TextInput.Password
-                                    enabled: root.asking === modelData
-                                    onEnabledChanged: {
-                                        text = "";
-                                        if (enabled) forceActiveFocus();
-                                    }
-                                    onTextChanged: {
-                                        if (root.connectionError.startsWith("Could not")) root.connectionError = "";
-                                    }
-                                    onAccepted: {
-                                        if (text.length >= 8) {
-                                            modelData.connectWithPsk(text);
-                                            root.connecting = modelData;
-                                            root.connectionError = "Connecting…";
-                                            connectionTimeout.restart();
-                                        } else root.connectionError = "Password must be at least 8 characters.";
-                                    }
-                                    Keys.onEscapePressed: root.asking = null
-                                }
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: Theme.gapSmall
-                                    y: Theme.fieldHeight + Theme.gapSmall
-                                    visible: root.asking === modelData && root.connectionError !== ""
-                                    text: root.connectionError
-                                    color: root.connectionError.startsWith("Could not") ? Theme.danger : Theme.muted
-                                    font.pixelSize: Theme.sizeTiny
-                                    font.family: Theme.fontFamily
-                                }
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: Theme.gapSmall
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: !field.text
-                                    text: "Password"
-                                    color: Theme.muted
-                                    font.pixelSize: Theme.sizeBody
-                                    font.family: Theme.fontFamily
-                                }
+                    Item {
+                        id: graphView
+                        width: parent.width
+                        height: parent.height
+                        x: root.graphPanX
+                        y: root.graphPanY
+                        scale: root.graphZoom
+                        transformOrigin: Item.Center
+                        z: 1
+
+                        WheelHandler {
+                            target: null
+                            blocking: true
+                            onWheel: event => {
+                                let delta = event.angleDelta.y;
+                                if (delta === 0) delta = event.pixelDelta.y;
+                                if (event.inverted) delta = -delta;
+                                const cursor = graphView.mapToItem(graphArea, event.x, event.y);
+                                root.zoomAt(cursor.x, cursor.y, delta);
+                                event.accepted = true;
                             }
                         }
 
+                    Canvas {
+                        id: graphCanvas
+                        anchors.fill: parent
+                        z: 0
+                        opacity: root.wifiEnabled ? 1 : Theme.wifiGraphOffOpacity
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+
+                        onPaint: {
+                            const ctx = getContext("2d");
+                            ctx.clearRect(0, 0, width, height);
+
+                            for (let i = 0; i < root.graphNodes.length; i++) {
+                                const a = root.graphNodes[i];
+                                for (let j = i + 1; j < root.graphNodes.length; j++) {
+                                    const b = root.graphNodes[j];
+                                    const dx = a.graphX - b.graphX;
+                                    const dy = a.graphY - b.graphY;
+                                    const distanceSquared = dx * dx + dy * dy;
+                                    const meshDistanceSquared = Theme.wifiGraphMeshDistance * Theme.wifiGraphMeshDistance;
+                                    if (distanceSquared >= meshDistanceSquared) continue;
+                                    const highlighted = root.hoveredNode === a || root.hoveredNode === b;
+                                    ctx.strokeStyle = (highlighted ? Theme.wifiGraphHoverLine : Theme.wifiMesh).toString();
+                                    ctx.globalAlpha = root.hoveredNode && !highlighted
+                                        ? Theme.wifiGraphDimLineOpacity : Theme.wifiGraphMeshOpacity;
+                                    ctx.lineWidth = Theme.wifiGraphMeshLineWidth;
+                                    root.drawGraphLine(ctx, a.graphX, a.graphY, b.graphX, b.graphY);
+                                }
+                            }
+
+                            if (root.linkedNode && root.connectedLinkProgress > 0) {
+                                const connectedNode = root.linkedNode;
+                                if (connectedNode) {
+                                    ctx.strokeStyle = Theme.accent;
+                                    ctx.globalAlpha = Theme.wifiGraphFullOpacity;
+                                    ctx.lineWidth = Theme.wifiGraphConnectedLineWidth;
+                                    root.drawGraphLine(ctx, width / 2, height / 2,
+                                        width / 2 + (connectedNode.graphX - width / 2) * root.connectedLinkProgress,
+                                        height / 2 + (connectedNode.graphY - height / 2) * root.connectedLinkProgress, false);
+                                }
+                            }
+                            ctx.globalAlpha = Theme.wifiGraphFullOpacity;
+                        }
+                    }
+
+                    Item {
+                        id: nodeLayer
+                        anchors.fill: parent
+                        z: 1
+
+                        Item {
+                            id: mainNode
+                            z: 1
+                            opacity: Theme.wifiGraphFullOpacity
+                            width: Theme.wifiNodeLabelWidth
+                            height: Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight
+                            x: (parent.width - width) / 2
+                            y: parent.height / 2 - Theme.wifiMainNodeDiameter / 2
+
+                            Rectangle {
+                                width: Theme.wifiMainNodeDiameter
+                                height: Theme.wifiMainNodeDiameter
+                                radius: Theme.wifiMainNodeDiameter / 2
+                                color: Theme.accent
+                                anchors.horizontalCenter: parent.horizontalCenter
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.distroGlyph
+                                    color: Theme.bg
+                                    font.pixelSize: Theme.wifiMainGlyphSize
+                                    font.family: Theme.iconFontFamily
+                                }
+                            }
+
+                            Text {
+                                anchors.top: parent.top
+                                anchors.topMargin: Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap
+                                width: parent.width
+                                height: Theme.wifiMainLabelHeight
+                                text: root.deviceName || "This Laptop"
+                                color: Theme.text
+                                font.pixelSize: Theme.sizeBody
+                                font.family: Theme.fontFamily
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideMiddle
+                            }
+                        }
+                    }
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: Theme.gap
+                        spacing: Theme.wifiZoomControlGap
+                        z: 5
+
+                        Rectangle {
+                            width: Theme.wifiZoomControlSize
+                            height: Theme.wifiZoomControlSize
+                            radius: Theme.radiusCard
+                            color: zoomOutMouse.containsMouse ? Theme.surface1 : Theme.card
+                            Accessible.name: "Zoom out"
+                            Accessible.role: Accessible.Button
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "−"
+                                color: Theme.text
+                                font.pixelSize: Theme.sizeBody
+                                font.family: Theme.fontFamily
+                            }
+
+                            MouseArea {
+                                id: zoomOutMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.zoomAt(graphArea.width / 2, graphArea.height / 2, -1)
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: Math.round(root.graphZoom * 100) + "%"
+                            color: Theme.wifiMuted
+                            font.pixelSize: Theme.sizeTiny
+                            font.family: Theme.fontFamily
+                        }
+
+                        Rectangle {
+                            width: Theme.wifiZoomControlSize
+                            height: Theme.wifiZoomControlSize
+                            radius: Theme.radiusCard
+                            color: zoomInMouse.containsMouse ? Theme.surface1 : Theme.card
+                            Accessible.name: "Zoom in"
+                            Accessible.role: Accessible.Button
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "+"
+                                color: Theme.text
+                                font.pixelSize: Theme.sizeBody
+                                font.family: Theme.fontFamily
+                            }
+
+                            MouseArea {
+                                id: zoomInMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.zoomAt(graphArea.width / 2, graphArea.height / 2, 1)
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: nodeMenu
+                        visible: root.menuNode !== null
+                        x: root.menuX
+                        y: root.menuY
+                        width: Theme.wifiNodeMenuWidth
+                        height: menuContent.implicitHeight + Theme.wifiNodeMenuPadding * 2
+                        radius: Theme.radiusCard
+                        color: Theme.wifiNodeMenuBackground
+                        border.color: Theme.wifiMesh
+                        border.width: Theme.wifiNodeMenuBorderWidth
+                        z: 4
+                        onWidthChanged: root.positionNodeMenu()
+                        onHeightChanged: Qt.callLater(root.positionNodeMenu)
+
+                        MouseArea {
+                            anchors.fill: parent
+                        }
+
+                        Column {
+                            id: menuContent
+                            anchors.fill: parent
+                            anchors.margins: Theme.wifiNodeMenuPadding
+                            spacing: Theme.wifiNodeMenuGap
+                            z: 1
+
+                            Rectangle {
+                                width: parent.width
+                                height: Theme.wifiNodeMenuRowHeight
+                                radius: Theme.radiusCard
+                                color: connectRowMouse.containsMouse ? Theme.surface1 : Theme.wifiNodeMenuIdle
+
+                                Row {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.gapSmall
+                                    anchors.rightMargin: Theme.gapSmall
+                                    spacing: Theme.gapSmall
+
+                                    Text {
+                                        visible: root.menuNode !== null && !root.menuNode.connected && root.secured(root.menuNode.network)
+                                        width: visible ? Theme.sizeBody : 0
+                                        text: "\uf023"
+                                        color: Theme.text
+                                        font.pixelSize: Theme.sizeSmall
+                                        font.family: Theme.iconFontFamily
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Text {
+                                        width: parent.width - (root.menuNode !== null && root.secured(root.menuNode.network) && !root.menuNode.connected ? Theme.sizeBody + Theme.gapSmall : 0)
+                                        text: root.menuNode && root.menuNode.connected ? "Disconnect"
+                                            : root.connecting === root.menuNode ? "Connecting…" : "Connect"
+                                        color: Theme.text
+                                        font.pixelSize: Theme.sizeSmall
+                                        font.family: Theme.fontFamily
+                                        verticalAlignment: Text.AlignVCenter
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: connectRowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !root.connecting
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (root.menuNode && root.menuNode.connected) root.disconnect(root.menuNode.network);
+                                        else if (root.menuNode && root.secured(root.menuNode.network) && !root.menuNode.known)
+                                            menuPasswordInput.forceActiveFocus();
+                                        else if (root.menuNode) root.connect(root.menuNode.network);
+                                    }
+                                }
+                            }
+
+                            Row {
+                                visible: root.menuNode !== null && !root.menuNode.connected && root.secured(root.menuNode.network) && !root.menuNode.known
+                                width: parent.width
+                                height: visible ? Theme.wifiNodeMenuFieldHeight : 0
+                                spacing: Theme.gapSmall
+
+                                Rectangle {
+                                    width: parent.width - Theme.wifiNodeMenuJoinWidth - Theme.wifiNodeMenuEyeSize - Theme.gapSmall * 2
+                                    height: parent.height
+                                    radius: Theme.radiusCard
+                                    color: Theme.surface0
+
+                                    TextInput {
+                                        id: menuPasswordInput
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.gapSmall
+                                        anchors.rightMargin: Theme.gapSmall
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        text: root.menuPassword
+                                        onTextChanged: root.menuPassword = text
+                                        echoMode: root.passwordVisible ? TextInput.Normal : TextInput.Password
+                                        font.pixelSize: Theme.sizeSmall
+                                        font.family: Theme.fontFamily
+                                        color: Theme.text
+                                        clip: true
+                                        selectByMouse: true
+                                        onAccepted: root.submitMenuPassword()
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: Theme.wifiNodeMenuEyeSize
+                                    height: parent.height
+                                    radius: Theme.radiusCard
+                                    color: eyeMouse.containsMouse ? Theme.surface1 : Theme.wifiNodeMenuIdle
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: root.passwordVisible ? "\uf070" : "\uf06e"
+                                        color: Theme.wifiMuted
+                                        font.pixelSize: Theme.wifiPasswordEyeGlyphSize
+                                        font.family: Theme.iconFontFamily
+                                    }
+
+                                    MouseArea {
+                                        id: eyeMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.passwordVisible = !root.passwordVisible
+                                    }
+                                }
+
+                                Rectangle {
+                                    width: Theme.wifiNodeMenuJoinWidth
+                                    height: parent.height
+                                    radius: Theme.radiusCard
+                                    color: joinMouse.enabled ? Theme.accent : Theme.surface1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "Join"
+                                        color: Theme.bg
+                                        font.pixelSize: Theme.sizeSmall
+                                        font.family: Theme.fontFamily
+                                        font.bold: true
+                                    }
+
+                                    MouseArea {
+                                        id: joinMouse
+                                        anchors.fill: parent
+                                        enabled: !root.connecting && root.menuPassword.length >= Theme.wifiPasswordMinimumLength
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: root.submitMenuPassword()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: root.connectionError !== "" && root.connectionErrorNode === root.menuNode
+                                width: parent.width
+                                text: root.connectionError
+                                color: Theme.danger
+                                font.pixelSize: Theme.sizeTiny
+                                font.family: Theme.fontFamily
+                                wrapMode: Text.Wrap
+                            }
+
+                            Rectangle {
+                                visible: root.menuNode !== null && root.menuNode.known
+                                width: parent.width
+                                height: visible ? Theme.wifiNodeMenuRowHeight : 0
+                                radius: Theme.radiusCard
+                                color: forgetMouse.containsMouse ? Theme.surface1 : Theme.wifiNodeMenuIdle
+
+                                Text {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Theme.gapSmall
+                                    text: "Forget Network"
+                                    color: Theme.text
+                                    font.pixelSize: Theme.sizeSmall
+                                    font.family: Theme.fontFamily
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                MouseArea {
+                                    id: forgetMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !root.connecting
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: if (root.menuNode) root.forget(root.menuNode.network)
+                                }
+                            }
+                        }
+                    }
+
+                    Component {
+                        id: wifiNodeComponent
+
+                        Item {
+                            id: node
+                            property string ssid: ""
+                            property var network: null
+                            property real signalStrength: 0
+                            property bool known: false
+                            property bool connected: false
+                            property real spreadX: 0
+                            property real spreadY: 0
+                            property real anchorX: 0
+                            property real anchorY: 0
+                            property real positionX: 0
+                            property real positionY: 0
+                            property real velocityX: 0
+                            property real velocityY: 0
+                            property bool dragging: false
+                            property real connectionPulseScale: Theme.wifiNodeDefaultScale
+                            property Item graphAreaItem: null
+                            readonly property real graphX: positionX
+                            readonly property real graphY: positionY
+                            readonly property real dotDiameter: (Theme.wifiNodeDiameter + signalStrength * Theme.wifiNodeSignalSize)
+                                * (connected ? Theme.wifiNodeConnectedScale : Theme.wifiNodeDefaultScale)
+
+                            width: Theme.wifiNodeLabelWidth
+                            height: dotDiameter + Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight
+                            x: graphX - width / 2
+                            y: graphY - dotDiameter / 2
+                            opacity: root.wifiEnabled ? root.graphFocusOpacity(node) : Theme.wifiGraphOffOpacity
+                            scale: root.hoveredNode === node ? Theme.wifiGraphHoverScale
+                                : root.connecting === node ? node.connectionPulseScale : Theme.wifiNodeDefaultScale
+                            z: root.hoveredNode === node || dragging ? 3 : 2
+                            Behavior on scale { NumberAnimation { duration: 120 } }
+
+                            SequentialAnimation on connectionPulseScale {
+                                running: root.connecting === node
+                                loops: Animation.Infinite
+                                NumberAnimation { to: Theme.wifiNodePulseScale; duration: Theme.wifiNodePulseDuration / 2; easing.type: Easing.InOutSine }
+                                NumberAnimation { to: Theme.wifiNodeDefaultScale; duration: Theme.wifiNodePulseDuration / 2; easing.type: Easing.InOutSine }
+                            }
+
+                            Rectangle {
+                                width: node.dotDiameter
+                                height: node.dotDiameter
+                                radius: node.dotDiameter / 2
+                                color: Theme.wifiNode
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
+
+                            Column {
+                                anchors.top: parent.top
+                                anchors.topMargin: node.dotDiameter + Theme.wifiNodeLabelGap
+                                width: parent.width
+                                spacing: Theme.gapSmall
+
+                                Text {
+                                    width: parent.width
+                                    text: node.ssid
+                                    color: Theme.text
+                                    font.pixelSize: Theme.sizeSmall
+                                    font.family: Theme.fontFamily
+                                    font.bold: node.connected
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: node.connected
+                                        ? "Connected • " + Math.round(node.signalStrength * 100) + "%"
+                                            + (root.linkDetails.band ? " • " + root.linkDetails.band : "")
+                                        : Math.round(node.signalStrength * 100) + "%"
+                                    color: Theme.wifiMuted
+                                    font.pixelSize: Theme.sizeTiny
+                                    font.family: Theme.fontFamily
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            MouseArea {
+                                id: nodeMouseArea
+                                anchors.centerIn: parent
+                                width: Math.max(parent.width, Theme.wifiNodeHitTarget / (root.graphZoom * node.scale))
+                                height: Math.max(parent.height, Theme.wifiNodeHitTarget / (root.graphZoom * node.scale))
+                                hoverEnabled: true
+                                cursorShape: node.dragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                property real pressX: 0
+                                property real pressY: 0
+                                property real lastGraphX: 0
+                                property real lastGraphY: 0
+                                property bool crossedThreshold: false
+                                onEntered: {
+                                    root.hoveredNode = node;
+                                    if (node.connected) root.clampConnectedNode(node);
+                                    graphCanvas.requestPaint();
+                                }
+                                onExited: {
+                                    if (!pressed && root.hoveredNode === node) {
+                                        root.hoveredNode = null;
+                                        if (node.connected) root.clampConnectedNode(node);
+                                        graphCanvas.requestPaint();
+                                    }
+                                }
+                                onPressed: mouse => {
+                                    pressX = mouse.x;
+                                    pressY = mouse.y;
+                                    const cursor = mapToItem(graphView, mouse.x, mouse.y);
+                                    lastGraphX = cursor.x;
+                                    lastGraphY = cursor.y;
+                                    crossedThreshold = false;
+                                    node.velocityX = 0;
+                                    node.velocityY = 0;
+                                }
+                                onPositionChanged: mouse => {
+                                    if (!pressed) return;
+                                    const dx = mouse.x - pressX;
+                                    const dy = mouse.y - pressY;
+                                    const dragThreshold = Theme.wifiGraphDragThreshold / (root.graphZoom * node.scale);
+                                    if (!crossedThreshold && dx * dx + dy * dy >= dragThreshold * dragThreshold) {
+                                        crossedThreshold = true;
+                                        node.dragging = true;
+                                    }
+                                    if (!node.dragging) return;
+                                    const cursor = mapToItem(graphView, mouse.x, mouse.y);
+                                    if (node.connected) root.limitConnectedTether(node, cursor.x, cursor.y);
+                                    else {
+                                        node.positionX = cursor.x;
+                                        node.positionY = cursor.y;
+                                    }
+                                    node.velocityX = Math.max(-Theme.wifiGraphMaxSpeed, Math.min(Theme.wifiGraphMaxSpeed,
+                                        (cursor.x - lastGraphX) * Theme.wifiGraphThrowFactor));
+                                    node.velocityY = Math.max(-Theme.wifiGraphMaxSpeed, Math.min(Theme.wifiGraphMaxSpeed,
+                                        (cursor.y - lastGraphY) * Theme.wifiGraphThrowFactor));
+                                    lastGraphX = cursor.x;
+                                    lastGraphY = cursor.y;
+                                    graphCanvas.requestPaint();
+                                }
+                                onReleased: {
+                                    if (node.dragging) {
+                                        node.dragging = false;
+                                        if (node.connected) root.clampConnectedNode(node);
+                                    } else {
+                                        root.onNodeClicked(node);
+                                    }
+                                    root.hoveredNode = node;
+                                    graphCanvas.requestPaint();
+                                }
+                                onCanceled: node.dragging = false
+                            }
+                        }
+                    }
+
                     Text {
-                        visible: root.sorted.length === 0
-                        anchors.centerIn: parent
+                        z: 2
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: Theme.wifiMainNodeDiameter / 2
+                            + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight + Theme.gap
+                        visible: root.wifiEnabled && root.sorted.length === 0
                         text: "No networks found"
-                        color: Theme.muted
-                        font.pixelSize: Theme.sizeBody
+                        color: Theme.wifiMuted
+                        font.pixelSize: Theme.sizeSmall
                         font.family: Theme.fontFamily
                     }
-                }
                 }
             }
         }
     }
+
+    function onNodeClicked(node) {
+        root.openNodeMenu(node);
+    }
+
 }

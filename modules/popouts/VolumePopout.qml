@@ -1,11 +1,17 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import "../../services"
 
 Scope {
     id: root
     property string tab: "outputs"
+
+    IpcHandler {
+        target: "volume"
+        function toggle(): void { Popouts.toggleVolume(); }
+    }
 
     // The bar can open the popout on a specific tab (mic pill -> Inputs).
     Connections {

@@ -17,8 +17,21 @@ ColumnLayout {
     // read badly in a pill, so shorten them to the device family.
     function shortSinkName(name) {
         if (!name) return "No output";
+        if (/\bHDMI\b/i.test(name)) return "HDMI";
+        if (/\b(?:DisplayPort|DP)\b/i.test(name)) return "DisplayPort";
         if (name.startsWith("Built-in Audio")) return "Built-in Audio";
-        return name.replace(/ (Analog|Digital) Stereo$/, "").replace(/ Stereo$/, "").replace(/ Mono$/, "");
+
+        let shortName = name
+            .replace(/\b(?:Navi\s+\d+(?:\/\d+)?|Raven Ridge|Rembrandt|Raphael|Cezanne|Renoir|Mendocino|Alder Lake|Raptor Lake|Meteor Lake|Tiger Lake)\b/gi, " ")
+            .replace(/\b(?:Audio Controller|AMD|NVIDIA|Intel|Radeon|GeForce)\b/gi, " ")
+            .replace(/\s+(?:Analog|Digital) Stereo$/i, "")
+            .replace(/\s+(?:Stereo|Mono)$/i, "")
+            .replace(/\s+/g, " ")
+            .trim();
+        if (!shortName) shortName = "Audio output";
+
+        const maxLength = Theme.mediaSinkNameMaxLength;
+        return shortName.length > maxLength ? shortName.slice(0, maxLength - 1) + "…" : shortName;
     }
 
     readonly property string volumeGlyph: !Audio.sink || Audio.sink.audio.muted ? "\uf026" : (Audio.sink.audio.volume < 0.5 ? "\uf027" : "\uf028")
@@ -32,31 +45,40 @@ ColumnLayout {
         property bool clickable: true
         signal clicked
 
-        implicitWidth: pillRow.implicitWidth + Theme.px(20)
+        implicitWidth: Math.min(
+            pillLabel.implicitWidth + (pillIcon.visible ? pillIcon.implicitWidth + Theme.gapSmall : 0)
+                + Theme.mediaPillHorizontalPadding * 2,
+            Theme.mediaPillMaxWidth
+        )
         implicitHeight: Theme.mediaPillHeight
+        Layout.maximumWidth: Theme.mediaPillMaxWidth
         radius: Theme.radiusCard
         color: btnMouse.containsMouse && clickable ? Theme.surface1 : bgColor
 
-        Row {
-            id: pillRow
-            anchors.centerIn: parent
-            spacing: Theme.gapSmall
-
-            Text {
-                visible: pillBtn.buttonIcon !== ""
-                text: pillBtn.buttonIcon
-                color: Theme.muted
-                font.pixelSize: Theme.mediaPillText
-                font.family: Theme.iconFontFamily
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                text: pillBtn.buttonText
-                color: pillBtn.textColor
-                font.pixelSize: Theme.mediaPillText
-                font.family: Theme.fontFamily
-                anchors.verticalCenter: parent.verticalCenter
-            }
+        Text {
+            id: pillIcon
+            x: Theme.mediaPillHorizontalPadding
+            width: implicitWidth
+            visible: pillBtn.buttonIcon !== ""
+            text: pillBtn.buttonIcon
+            color: Theme.muted
+            font.pixelSize: Theme.mediaPillText
+            font.family: Theme.iconFontFamily
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+            id: pillLabel
+            anchors.left: pillIcon.visible ? pillIcon.right : parent.left
+            anchors.leftMargin: pillIcon.visible ? Theme.gapSmall : Theme.mediaPillHorizontalPadding
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.mediaPillHorizontalPadding
+            text: pillBtn.buttonText
+            color: pillBtn.textColor
+            font.pixelSize: Theme.mediaPillText
+            font.family: Theme.fontFamily
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            maximumLineCount: 1
         }
 
         MouseArea {
@@ -200,10 +222,15 @@ ColumnLayout {
 
         GridLayout {
             columns: 2
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
             columnSpacing: Theme.px(9)
             rowSpacing: Theme.px(6)
             PillButton {
                 id: devicePill
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Theme.mediaPillMaxWidth
                 Layout.preferredHeight: Theme.mediaPillHeight
                 buttonIcon: "\uf028"
                 buttonText: metadataColumn.shortSinkName(Audio.nodeName(Audio.sink))
@@ -214,6 +241,9 @@ ColumnLayout {
             PillButton {
                 id: sourceCyclePill
                 visible: Players.withTrack.length >= 2
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Theme.mediaPillMaxWidth
                 Layout.preferredHeight: Theme.mediaPillHeight
                 buttonText: Players.identity + " \uf054"
                 textColor: Theme.mauve
@@ -223,6 +253,9 @@ ColumnLayout {
             PillButton {
                 id: sourcePill
                 visible: Players.withTrack.length < 2
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Theme.mediaPillMaxWidth
                 Layout.preferredHeight: Theme.mediaPillHeight
                 buttonText: "via " + Players.identity
                 textColor: Theme.subtext0

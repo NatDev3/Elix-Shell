@@ -67,7 +67,91 @@ Singleton {
     readonly property int popoutHeight: px(380)
     readonly property int popoutTop: px(40) // distance below the bar
     readonly property int popoutRight: px(10)
+    readonly property int wifiPopoutWidth: px(400)
+    readonly property int wifiPopoutHeight: px(460)
     readonly property int audioLabelWidth: px(120) // stream row app label
+
+    readonly property int wifiHeaderHeight: px(48)
+    readonly property int wifiToggleHitWidth: px(90)
+    readonly property int wifiToggleHitHeight: px(44)
+    readonly property int wifiToggleTrackWidth: px(34)
+    readonly property int wifiToggleTrackHeight: px(18)
+    readonly property int wifiToggleThumbSize: px(12)
+    readonly property int wifiToggleInset: px(3)
+    readonly property int wifiMainNodeDiameter: px(46)
+    readonly property int wifiMainGlyphSize: px(23)
+    readonly property int wifiMainLabelGap: px(6)
+    readonly property int wifiMainLabelHeight: px(20)
+    readonly property int wifiNodeDiameter: px(10)
+    readonly property int wifiNodeSignalSize: px(12)
+    readonly property int wifiNodeLabelWidth: px(176)
+    readonly property int wifiNodeLabelGap: px(4)
+    readonly property int wifiNodeLabelHeight: px(34)
+    readonly property int wifiGraphNearRadius: px(34)
+    readonly property int wifiGraphScatterUnit: px(100)
+    readonly property real wifiGraphWideSpread: 0.58
+    readonly property int wifiGraphMeshDistance: px(100)
+    readonly property real wifiGraphMeshLineWidth: px(1)
+    readonly property real wifiGraphConnectedLineWidth: 1.6
+    readonly property int wifiGraphLineMaskPadding: px(1)
+    readonly property real wifiGraphMeshOpacity: 0.68
+    readonly property real wifiGraphFullOpacity: 1.0
+    readonly property real wifiGraphUnknownOpacity: 0.45
+    readonly property real wifiGraphOffOpacity: 0.32
+    readonly property real wifiNodeDefaultScale: 1.0
+    readonly property real wifiNodeConnectedScale: 1.25
+    readonly property int wifiGraphPhysicsInterval: 33
+    readonly property real wifiGraphZoomMin: 0.4
+    readonly property real wifiGraphZoomDefault: 0.6
+    readonly property real wifiGraphZoomMax: 1.6
+    readonly property real wifiGraphZoomStep: 0.05
+    readonly property int wifiGraphZoomDuration: 180
+    readonly property int wifiGraphResetDuration: 260
+    readonly property int wifiZoomControlSize: px(24)
+    readonly property int wifiZoomControlGap: px(4)
+    readonly property int wifiGraphPanReach: px(80)
+    readonly property int wifiGraphPanElasticMax: px(40)
+    readonly property real wifiGraphPanElasticResistance: 0.22
+    readonly property real wifiGraphPanSpringStrength: 0.16
+    readonly property int wifiGraphDragThreshold: px(5)
+    readonly property int wifiGraphRepulsionDistance: px(220)
+    readonly property real wifiGraphRepulsionStrength: 0.045
+    readonly property real wifiGraphSpringStrength: 0.004
+    readonly property real wifiGraphConnectedSpringStrength: 0.035
+    readonly property int wifiGraphConnectedAnchorRadius: px(110)
+    readonly property int wifiGraphConnectedTetherRadius: px(160)
+    readonly property real wifiGraphTetherResistance: 0.2
+    readonly property real wifiGraphDamping: 0.88
+    readonly property real wifiGraphWander: 0.025
+    readonly property real wifiGraphMaxSpeed: px(6)
+    readonly property real wifiGraphPanMaxSpeed: px(12)
+    readonly property real wifiGraphThrowFactor: 0.3
+    readonly property real wifiGraphReleaseFactor: 0.3
+    readonly property real wifiGraphFadedOpacity: 0.3
+    readonly property real wifiGraphDimLineOpacity: 0.14
+    readonly property real wifiGraphDimConnectedOpacity: 0.2
+    readonly property real wifiGraphHoverScale: 1.12
+    readonly property color wifiGraphHoverLine: accent
+    readonly property int wifiConnectionTimeout: 15000
+    readonly property int wifiMockActionDelay: 1000
+    readonly property int wifiPasswordMinimumLength: 8
+    readonly property int wifiPasswordEyeGlyphSize: px(16)
+    readonly property int wifiNodePulseDuration: 420
+    readonly property int wifiConnectedLinkDuration: 280
+    readonly property real wifiNodePulseScale: 1.12
+    readonly property int wifiNodeHitTarget: px(36)
+    readonly property int wifiNodeMenuWidth: px(260)
+    readonly property int wifiNodeMenuPadding: px(10)
+    readonly property int wifiNodeMenuGap: px(8)
+    readonly property int wifiNodeMenuRowHeight: px(34)
+    readonly property int wifiNodeMenuFieldHeight: px(36)
+    readonly property int wifiNodeMenuJoinWidth: px(58)
+    readonly property int wifiNodeMenuEyeSize: px(28)
+    readonly property int wifiNodeMenuEdgeMargin: px(6)
+    readonly property int wifiNodeMenuOffset: px(12)
+    readonly property real wifiNodeMenuBorderWidth: px(1)
+    readonly property color wifiNodeMenuBackground: "#ffffff"
+    readonly property color wifiNodeMenuIdle: "transparent"
 
     // ---------- Rows, cards, fields ----------
     readonly property int rowHeight: px(40) // wifi / bluetooth rows
@@ -102,7 +186,13 @@ Singleton {
     readonly property int mediaBySize: px(14) // "By artist" / album lines
     readonly property int mediaPillHeight: px(22) // output / player pills
     readonly property int mediaPillText: px(12) // pill label text
+    readonly property int mediaPillMaxWidth: px(150)
+    readonly property int mediaPillHorizontalPadding: px(10)
+    readonly property int mediaSinkNameMaxLength: 22
     readonly property int mediaSeekHeight: px(50) // wavy seek bar height
+    readonly property real mediaSeekStrokeWidth: px(4.5)
+    readonly property int mediaSeekAmplitude: px(8)
+    readonly property real mediaHandleOutlineWidth: px(1.5)
     readonly property int mediaTransportSmall: px(40) // prev/next hit targets
     readonly property int mediaTransportPlay: px(46) // play/pause hit target
     readonly property int mediaTransportGlyphSmall: px(20) // flat prev/next glyphs
@@ -137,6 +227,10 @@ Singleton {
     readonly property color muted: "#777b82"
     readonly property color text: "#292d32"
     readonly property color danger: "#b9545b"
+    readonly property color wifiNode: "#8fa3b8"
+    readonly property color wifiMesh: "#d9dcde"
+    readonly property color wifiMuted: "#62676f"
+    readonly property color wifiToggleOff: "#a8adb2"
 
     // Anserin-named roles (adapted player): aliases onto Elix colors
     // where they match, literals where Elix has no equivalent.
@@ -158,6 +252,7 @@ Singleton {
     readonly property color mediaText: "#f4f3f1"
     readonly property color mediaMuted: "#b8b8b8"
     readonly property color mediaAccent: "#f0efed"
+    readonly property color mediaHandleOutline: "#111214"
     readonly property color mediaSurface: "#303135"
     readonly property color mediaSurfaceHover: "#45464a"
     readonly property color mediaTrack: "#56575b"

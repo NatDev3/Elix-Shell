@@ -1,11 +1,17 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Bluetooth
 import "../../services"
 
 Scope {
     id: root
+
+    IpcHandler {
+        target: "bluetooth"
+        function toggle(): void { Popouts.toggleBluetooth(); }
+    }
 
     readonly property var adapter: Bluetooth.defaultAdapter
     readonly property bool on: adapter?.enabled ?? false

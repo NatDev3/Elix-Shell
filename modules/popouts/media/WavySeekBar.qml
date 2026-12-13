@@ -24,8 +24,8 @@ Item {
     property color handleHoverColor: Qt.lighter(waveColor, 1.15)
 
     property real handleSize: height < 30 ? Math.max(8, Math.min(14, height * 0.75)) : Theme.px(17)
-    property real strokeWidth: height < 30 ? Math.max(2.5, handleSize * 0.35) : Theme.px(9)
-    property real amplitude: height < 30 ? Math.max(3, height * 0.35) : Theme.px(14)
+    property real strokeWidth: height < 30 ? Math.max(2.5, handleSize * 0.35) : Theme.mediaSeekStrokeWidth
+    property real amplitude: height < 30 ? Math.max(3, height * 0.35) : Theme.mediaSeekAmplitude
     property int cycleMs: 3000
     property real restingLevel: 0.0
 
@@ -104,6 +104,8 @@ Item {
         height: bar.handleSize
         radius: width / 2
         color: bar.isDragging ? bar.handleHoverColor : (mouseArea.containsMouse ? bar.handleHoverColor : bar.waveColor)
+        border.color: Theme.mediaHandleOutline
+        border.width: Theme.mediaHandleOutlineWidth
         opacity: 1.0
         scale: bar.isDragging ? 1.25 : (mouseArea.containsMouse ? 1.15 : 1.0)
         Behavior on scale {

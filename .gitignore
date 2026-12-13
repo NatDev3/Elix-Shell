@@ -18,6 +18,7 @@
 /.agents/
 /.codex/
 /.impeccable/config.local.json
+/hypr/config/monitors.local.lua
 .DS_Store
 *.swp
 *.swo
