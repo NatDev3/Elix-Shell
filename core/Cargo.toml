@@ -1,0 +1,12 @@
+[package]
+name = "elix-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde_json = "1"
+zbus = { version = "5", features = ["blocking"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

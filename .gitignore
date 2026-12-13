@@ -1,0 +1,23 @@
+# Local credentials and environment files
+/.aws/
+/.env
+/.env.*
+!/.env.example
+*.pem
+*.key
+
+# Build output
+/core/target/
+/native/build/
+/build/
+/out/
+
+# Local archives and editor state
+/elix.tar.gz
+/.vscode/
+/.agents/
+/.codex/
+/.impeccable/config.local.json
+.DS_Store
+*.swp
+*.swo

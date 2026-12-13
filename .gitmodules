@@ -1,0 +1,18 @@
+[submodule "reference/Anserin"]
+	path = reference/Anserin
+	url = https://github.com/lukpednoi/Anserin.git
+[submodule "reference/lyne-dots"]
+	path = reference/lyne-dots
+	url = https://github.com/caioax/lyne-dots.git
+[submodule "reference/serpantinum"]
+	path = reference/serpantinum
+	url = https://github.com/ilyamiro/serpantinum.git
+[submodule "reference/shell"]
+	path = reference/shell
+	url = https://github.com/caelestia-dots/shell.git
+[submodule "reference/shiori-shell"]
+	path = reference/shiori-shell
+	url = https://github.com/7azu/shiori-shell.git
+[submodule "reference/x-shell"]
+	path = reference/x-shell
+	url = https://github.com/shinkuan/x-shell.git
