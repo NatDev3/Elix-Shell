@@ -62,7 +62,7 @@ Scope {
         Rectangle {
             anchors.fill: parent
             color: "black"
-            opacity: 0.3 * panelMotion.attachedProgress
+            opacity: 0 * panelMotion.attachedProgress
             MouseArea {
                 anchors.fill: parent
                 onClicked: Popouts.closeAll()
@@ -180,7 +180,7 @@ Scope {
                 Row {
                     width: parent.width
                     Repeater {
-                        model: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+                        model: ["M", "T", "W", "T", "F", "S", "S"]
                         Text {
                             required property string modelData
                             required property int index

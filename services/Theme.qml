@@ -92,7 +92,7 @@ Singleton {
     readonly property real wifiGraphWideSpread: 0.58
     readonly property int wifiGraphMeshDistance: px(100)
     readonly property real wifiGraphMeshLineWidth: px(1)
-    readonly property real wifiGraphConnectedLineWidth: 1.6
+    readonly property real wifiGraphConnectedLineWidth: 1.4
     readonly property int wifiGraphLineMaskPadding: px(1)
     readonly property real wifiGraphMeshOpacity: 0.68
     readonly property real wifiGraphFullOpacity: 1.0
