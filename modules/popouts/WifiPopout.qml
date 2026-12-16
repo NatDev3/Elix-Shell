@@ -32,6 +32,7 @@ Scope {
     property real introDeadlineMs: Theme.wifiIntroDuration
     property bool introRunning: false
     property real scanRippleClockMs: 0
+    property real graphOrbitAngle: 0
     readonly property real introProgress: Math.min(1,
         root.introClockMs / Theme.wifiIntroDuration)
     readonly property real mainIntroScale: root.easeOutBack(
@@ -80,7 +81,7 @@ Scope {
     readonly property bool wifiEnabled: root.mockMode ? root.mockWifiEnabled : Networking.wifiEnabled
     readonly property bool wifiDeviceAvailable: root.mockMode
         || Networking.devices.values.some(d => d.type === DeviceType.Wifi)
-    readonly property string graphMeshStroke: Theme.wifiMesh.toString()
+    readonly property string graphSavedStroke: Theme.wifiMesh.toString()
     readonly property string graphHoverStroke: Theme.wifiGraphHoverLine.toString()
 
     Behavior on graphZoom {
@@ -232,24 +233,24 @@ Scope {
         const activeNodes = [];
         for (let i = 0; i < root.sorted.length; i++) {
             const network = root.sorted[i];
+            const spread = root.scatterFor(network.name, i, root.sorted.length);
             let node = root.nodeBySsid[network.name];
             const entering = !node || !node.visible;
+            const created = !node;
             if (!node) {
-                const spread = root.scatterFor(network.name, root.sorted.length);
                 node = wifiNodeComponent.createObject(nodeLayer, {
                     ssid: network.name,
-                    spreadX: spread.x,
-                    spreadY: spread.y,
                     graphAreaItem: graphArea,
                 });
                 if (!node) continue;
-                node.anchorX = root.anchorXFor(node, node.spreadX, node.spreadY);
-                node.anchorY = root.anchorYFor(node, node.spreadX, node.spreadY);
-                node.positionX = node.anchorX;
-                node.positionY = node.anchorY;
                 root.nodeBySsid[network.name] = node;
             }
 
+            node.scatterIndex = spread.index;
+            node.radialSeed = spread.radialSeed;
+            node.scatterAngle = spread.angle;
+            node.spreadX = spread.x;
+            node.spreadY = spread.y;
             if (entering) {
                 node.introSnapped = !root.introRunning;
                 node.introStartMs = root.introRunning
@@ -267,6 +268,10 @@ Scope {
             }
             node.anchorX = root.anchorXFor(node, node.spreadX, node.spreadY);
             node.anchorY = root.anchorYFor(node, node.spreadX, node.spreadY);
+            if (created) {
+                node.positionX = node.anchorX;
+                node.positionY = node.anchorY;
+            }
             if (node.connected) root.clampConnectedNode(node);
             node.visible = true;
             activeNodes.push(node);
@@ -307,15 +312,29 @@ Scope {
         return hash >>> 0;
     }
 
-    function scatterFor(ssid, count) {
+    function scatterFor(ssid, index, count) {
         const hash = root.hashSsid(ssid);
-        const angle = (hash / 4294967296) * Math.PI * 2;
         const radialSeed = ((hash >>> 16) & 65535) / 65535;
-        const countProgress = Math.max(0, Math.min(1, (count - 2) / 16));
-        const nearRadius = Theme.wifiGraphNearRadius / Theme.wifiGraphScatterUnit;
-        const radius = nearRadius + countProgress * (Theme.wifiGraphWideSpread - nearRadius)
-            * (0.76 + radialSeed * 0.48);
-        return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+        const jitterSeed = (hash & 65535) / 65535;
+        const jitter = (jitterSeed * 2 - 1) * Theme.wifiGraphScatterHashJitter;
+        const angle = index * Theme.wifiGraphScatterGoldenAngle + jitter;
+        const countProgress = Math.max(0, Math.min(1,
+            (count - 2) / (Theme.wifiGraphScatterFullCount - 2)));
+        const countScale = Theme.wifiGraphScatterSparseScale
+            + countProgress * (1 - Theme.wifiGraphScatterSparseScale);
+        const innerFraction = Theme.wifiGraphScatterSparseInnerFraction
+            + countProgress * (Theme.wifiGraphScatterFullInnerFraction - Theme.wifiGraphScatterSparseInnerFraction);
+        const radius = Math.sqrt(innerFraction * innerFraction
+            + (1 - innerFraction * innerFraction) * radialSeed);
+        const radiusX = graphArea.width * Theme.wifiGraphScatterWidthFraction * countScale * radius;
+        const radiusY = graphArea.height * Theme.wifiGraphScatterHeightFraction * countScale * radius;
+        return {
+            x: Math.cos(angle) * radiusX,
+            y: Math.sin(angle) * radiusY,
+            index: index,
+            radialSeed: radialSeed,
+            angle: angle,
+        };
     }
 
     function panLimitX(scale) {
@@ -504,14 +523,13 @@ Scope {
         ctx.stroke();
     }
 
-    function addGraphMask(left, top, width, height, isLabel) {
+    function addGraphMask(left, top, width, height) {
         let mask = root.graphMasks[root.graphMaskCount];
         if (!mask) mask = root.graphMasks[root.graphMaskCount] = {};
         mask.left = left;
         mask.top = top;
         mask.right = left + width;
         mask.bottom = top + height;
-        mask.isLabel = isLabel;
         root.graphMaskCount++;
     }
 
@@ -522,40 +540,27 @@ Scope {
         const mainDotSize = Theme.wifiMainNodeDiameter * mainNode.scale;
         root.addGraphMask(mainCenterX - mainDotSize / 2,
             mainCenterY - mainDotSize / 2,
-            mainDotSize, mainDotSize, false);
-        const labelCenterY = mainCenterY + (Theme.wifiMainNodeDiameter / 2
-            + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight / 2) * mainNode.scale;
-        const labelWidth = mainNode.width * mainNode.scale;
-        const labelHeight = Theme.wifiMainLabelHeight * mainNode.scale;
-        root.addGraphMask(mainCenterX - labelWidth / 2, labelCenterY - labelHeight / 2,
-            labelWidth, labelHeight, true);
+            mainDotSize, mainDotSize);
         for (const node of root.graphNodes) {
             const scale = node.scale;
-            const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
             const dotSize = node.dotDiameter * scale;
             const dotCenterY = node.renderDotY;
-            root.addGraphMask(node.renderX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize, false);
-            const labelWidth = node.width * scale;
-            const labelHeight = Theme.wifiNodeLabelHeight * scale;
-            const labelCenterY = node.renderY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
-            root.addGraphMask(node.renderX - labelWidth / 2, labelCenterY - labelHeight / 2,
-                labelWidth, labelHeight, true);
+            root.addGraphMask(node.renderX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize);
         }
     }
 
-    function drawGraphLine(ctx, x1, y1, x2, y2, maskLabels) {
+    function drawGraphLine(ctx, x1, y1, x2, y2) {
         const intervals = root.graphLineIntervals;
         intervals.length = 0;
         let intervalCount = 0;
         const linePadding = Theme.wifiGraphLineMaskPadding;
-        const hideLabels = maskLabels !== false;
         const lineLeft = Math.min(x1, x2) - linePadding;
         const lineRight = Math.max(x1, x2) + linePadding;
         const lineTop = Math.min(y1, y2) - linePadding;
         const lineBottom = Math.max(y1, y2) + linePadding;
         for (let i = 0; i < root.graphMaskCount; i++) {
             const mask = root.graphMasks[i];
-            if ((!hideLabels && mask.isLabel) || mask.right + linePadding < lineLeft
+            if (mask.right + linePadding < lineLeft
                 || mask.left - linePadding > lineRight || mask.bottom + linePadding < lineTop
                 || mask.top - linePadding > lineBottom) continue;
             let interval = root.graphLineIntervalPool[intervalCount];
@@ -585,7 +590,10 @@ Scope {
     }
 
     function anchorXFor(node, spreadX, spreadY) {
-        if (!node.connected) return graphArea.width / 2 + spreadX * Theme.wifiGraphScatterUnit;
+        if (!node.connected) {
+            const orbitX = spreadX * Math.cos(root.graphOrbitAngle) - spreadY * Math.sin(root.graphOrbitAngle);
+            return graphArea.width / 2 + orbitX;
+        }
         const half = node.width * root.nodeScale(node) / 2;
         const center = graphArea.width / 2 + spreadX / (Math.sqrt(spreadX * spreadX + spreadY * spreadY) || 1)
             * Theme.wifiGraphConnectedAnchorRadius;
@@ -593,7 +601,10 @@ Scope {
     }
 
     function anchorYFor(node, spreadX, spreadY) {
-        if (!node.connected) return graphArea.height / 2 + spreadY * Theme.wifiGraphScatterUnit;
+        if (!node.connected) {
+            const orbitY = spreadX * Math.sin(root.graphOrbitAngle) + spreadY * Math.cos(root.graphOrbitAngle);
+            return graphArea.height / 2 + orbitY;
+        }
         const scale = root.nodeScale(node);
         const totalHeight = node.height * scale;
         const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
@@ -628,8 +639,18 @@ Scope {
         if (node === root.hoveredNode) return Theme.wifiGraphFullOpacity;
         const dx = node.renderX - root.hoveredNode.renderX;
         const dy = node.renderDotY - root.hoveredNode.renderDotY;
-        const limit = Theme.wifiGraphMeshDistance;
+        const limit = Theme.wifiGraphNeighborHighlightDistance;
         return dx * dx + dy * dy < limit * limit ? Theme.wifiGraphFullOpacity : Theme.wifiGraphFadedOpacity;
+    }
+
+    function graphLabelOpacity(node) {
+        if (!node.known && !node.connected && node.signalStrength < Theme.wifiGraphWeakSignalThreshold)
+            return root.graphZoom < Theme.wifiGraphLabelFadeZoom
+                ? Theme.wifiGraphUnknownLowZoomLabelOpacity
+                : Theme.wifiGraphWeakUnknownLabelOpacity;
+        if (root.graphZoom < Theme.wifiGraphLabelFadeZoom && !node.known && !node.connected)
+            return Theme.wifiGraphUnknownLowZoomLabelOpacity;
+        return Theme.wifiGraphFullOpacity;
     }
 
     function advancePhysics() {
@@ -639,11 +660,35 @@ Scope {
         for (let i = 0; i < nodes.length; i++) {
             const a = nodes[i];
             if (a.dragging) continue;
+            if (!a.connected) {
+                a.anchorX = root.anchorXFor(a, a.spreadX, a.spreadY);
+                a.anchorY = root.anchorYFor(a, a.spreadX, a.spreadY);
+            }
             const springStrength = a.connected ? Theme.wifiGraphConnectedSpringStrength : Theme.wifiGraphSpringStrength;
             let ax = (a.anchorX - a.positionX) * springStrength;
             let ay = (a.anchorY - a.positionY) * springStrength;
             ax += (Math.random() - 0.5) * Theme.wifiGraphWander;
             ay += (Math.random() - 0.5) * Theme.wifiGraphWander;
+            const aScale = a.scale;
+            const aLabelCenterY = a.graphY + (a.height - a.dotDiameter) / 2
+                + (a.dotDiameter + Theme.wifiNodeLabelGap) / 2 * aScale;
+            const mainLabelDx = a.graphX - graphArea.width / 2;
+            const mainLabelDy = aLabelCenterY - (graphArea.height / 2 + Theme.wifiMainNodeDiameter / 2
+                + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight / 2);
+            const mainLabelOverlapX = (a.labelCollisionWidth * aScale + mainNode.labelCollisionWidth) / 2
+                + Theme.gap - Math.abs(mainLabelDx);
+            const mainLabelOverlapY = (Theme.wifiNodeLabelHeight * aScale + Theme.wifiMainLabelHeight) / 2
+                + Theme.gap - Math.abs(mainLabelDy);
+            if (mainLabelOverlapX > 0 && mainLabelOverlapY > 0) {
+                let xDirection = mainLabelDx < 0 ? -1 : 1;
+                if (mainLabelDx === 0) xDirection = (root.hashSsid(a.ssid) & 1) ? 1 : -1;
+                if (mainLabelOverlapX <= mainLabelOverlapY) {
+                    ax += xDirection * mainLabelOverlapX * Theme.wifiGraphRepulsionStrength;
+                } else {
+                    const yDirection = mainLabelDy < 0 ? -1 : mainLabelDy > 0 ? 1 : xDirection;
+                    ay += yDirection * mainLabelOverlapY * Theme.wifiGraphRepulsionStrength;
+                }
+            }
             let mainDx = a.graphX - graphArea.width / 2;
             let mainDy = a.graphY - graphArea.height / 2;
             const mainDistanceSquared = mainDx * mainDx + mainDy * mainDy;
@@ -664,16 +709,18 @@ Scope {
             for (let j = 0; j < nodes.length; j++) {
                 if (i === j) continue;
                 const b = nodes[j];
-                const aScale = a.scale;
                 const bScale = b.scale;
-                const aCenterY = a.graphY + (a.height - a.dotDiameter) / 2;
-                const bCenterY = b.graphY + (b.height - b.dotDiameter) / 2;
+                const aCenterY = aLabelCenterY;
+                const bCenterY = b.graphY + (b.height - b.dotDiameter) / 2
+                    + (b.dotDiameter + Theme.wifiNodeLabelGap) / 2 * bScale;
                 let dx = a.graphX - b.graphX;
                 let dy = aCenterY - bCenterY;
                 let distanceSquared = dx * dx + dy * dy;
                 if (distanceSquared >= radiusSquared) continue;
-                const overlapX = (a.width * aScale + b.width * bScale) / 2 + Theme.gap - Math.abs(dx);
-                const overlapY = (a.height * aScale + b.height * bScale) / 2 + Theme.gap - Math.abs(dy);
+                const overlapX = (a.labelCollisionWidth * aScale + b.labelCollisionWidth * bScale) / 2
+                    + Theme.gap - Math.abs(dx);
+                const overlapY = (Theme.wifiNodeLabelHeight * aScale
+                    + Theme.wifiNodeLabelHeight * bScale) / 2 + Theme.gap - Math.abs(dy);
                 if (overlapX > 0 && overlapY > 0) {
                     let direction = dx < 0 ? -1 : 1;
                     if (dx === 0) {
@@ -925,6 +972,16 @@ Scope {
         repeat: true
         running: Popouts.wifiOpen
         onTriggered: root.advancePhysics()
+    }
+
+    Timer {
+        id: graphOrbit
+        interval: Theme.wifiGraphPhysicsInterval
+        repeat: true
+        running: Popouts.wifiOpen && !root.hoveredNode && !root.menuNode
+            && !root.graphNodes.some(node => node.dragging)
+        onTriggered: root.graphOrbitAngle = (root.graphOrbitAngle
+            + 2 * Math.PI * interval / Theme.wifiGraphOrbitPeriod) % (2 * Math.PI)
     }
 
     Process {
@@ -1293,24 +1350,6 @@ Scope {
                             ctx.clearRect(0, 0, width, height);
                             root.prepareGraphMasks();
 
-                            for (let i = 0; i < root.graphNodes.length; i++) {
-                                const a = root.graphNodes[i];
-                                for (let j = i + 1; j < root.graphNodes.length; j++) {
-                                    const b = root.graphNodes[j];
-                                    const dx = a.renderX - b.renderX;
-                                    const dy = a.renderDotY - b.renderDotY;
-                                    const distanceSquared = dx * dx + dy * dy;
-                                    const meshDistanceSquared = Theme.wifiGraphMeshDistance * Theme.wifiGraphMeshDistance;
-                                    if (distanceSquared >= meshDistanceSquared) continue;
-                                    const highlighted = root.hoveredNode === a || root.hoveredNode === b;
-                                    ctx.strokeStyle = highlighted ? root.graphHoverStroke : root.graphMeshStroke;
-                                    ctx.globalAlpha = root.hoveredNode && !highlighted
-                                        ? Theme.wifiGraphDimLineOpacity : Theme.wifiGraphMeshOpacity;
-                                    ctx.lineWidth = Theme.wifiGraphMeshLineWidth;
-                                    root.drawGraphLine(ctx, a.renderX, a.renderDotY, b.renderX, b.renderDotY);
-                                }
-                            }
-
                             if (root.linkedNode && root.connectedLinkProgress > 0) {
                                 const connectedNode = root.linkedNode;
                                 if (connectedNode) {
@@ -1319,8 +1358,18 @@ Scope {
                                     ctx.lineWidth = Theme.wifiGraphConnectedLineWidth;
                                     root.drawGraphLine(ctx, root.mainRenderX, root.mainRenderY,
                                         root.mainRenderX + (connectedNode.renderX - root.mainRenderX) * root.connectedLinkProgress,
-                                        root.mainRenderY + (connectedNode.renderDotY - root.mainRenderY) * root.connectedLinkProgress, false);
+                                        root.mainRenderY + (connectedNode.renderDotY - root.mainRenderY) * root.connectedLinkProgress);
                                 }
+                            }
+
+                            for (const node of root.graphNodes) {
+                                if (!node.known || node === root.linkedNode) continue;
+                                const highlighted = root.hoveredNode === node;
+                                ctx.strokeStyle = highlighted ? root.graphHoverStroke : root.graphSavedStroke;
+                                ctx.globalAlpha = highlighted ? Theme.wifiGraphFullOpacity : Theme.wifiGraphSavedLineOpacity;
+                                ctx.lineWidth = Theme.wifiGraphSavedLineWidth;
+                                root.drawGraphLine(ctx, root.mainRenderX, root.mainRenderY,
+                                    node.renderX, node.renderDotY);
                             }
                             ctx.globalAlpha = Theme.wifiGraphFullOpacity;
                         }
@@ -1366,6 +1415,16 @@ Scope {
                             height: Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight
                             x: (parent.width - width) / 2
                             y: parent.height / 2 - Theme.wifiMainNodeDiameter / 2
+                            readonly property real labelCollisionWidth: Math.min(Theme.wifiNodeLabelWidth,
+                                mainLabelMetrics.advanceWidth)
+
+                            TextMetrics {
+                                id: mainLabelMetrics
+                                text: root.deviceName || "This Laptop"
+                                font.pixelSize: Theme.sizeBody
+                                font.family: Theme.fontFamily
+                                font.bold: true
+                            }
 
                             Rectangle {
                                 width: Theme.wifiMainNodeDiameter
@@ -1674,6 +1733,9 @@ Scope {
                             property bool connected: false
                             property real spreadX: 0
                             property real spreadY: 0
+                            property int scatterIndex: 0
+                            property real radialSeed: 0
+                            property real scatterAngle: 0
                             property real anchorX: 0
                             property real anchorY: 0
                             property real positionX: 0
@@ -1704,6 +1766,27 @@ Scope {
                                 + (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2 * (1 - scale)
                             readonly property real dotDiameter: (Theme.wifiNodeDiameter + signalStrength * Theme.wifiNodeSignalSize)
                                 * (connected ? Theme.wifiNodeConnectedScale : Theme.wifiNodeDefaultScale)
+                            readonly property string detailLabel: connected
+                                ? "Connected • " + Math.round(signalStrength * 100) + "%"
+                                    + (root.linkDetails.band ? " • " + root.linkDetails.band : "")
+                                : node.known || signalStrength >= Theme.wifiGraphWeakSignalThreshold
+                                    ? Math.round(signalStrength * 100) + "%" : ""
+                            readonly property real labelCollisionWidth: Math.min(Theme.wifiNodeLabelWidth,
+                                Math.max(nameLabelMetrics.advanceWidth, detailLabelMetrics.advanceWidth))
+
+                            TextMetrics {
+                                id: nameLabelMetrics
+                                text: node.ssid
+                                font.pixelSize: Theme.sizeSmall
+                                font.family: Theme.fontFamily
+                            }
+
+                            TextMetrics {
+                                id: detailLabelMetrics
+                                text: node.detailLabel
+                                font.pixelSize: Theme.sizeTiny
+                                font.family: Theme.fontFamily
+                            }
 
                             width: Theme.wifiNodeLabelWidth
                             height: dotDiameter + Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight
@@ -1749,14 +1832,16 @@ Scope {
 
                             Rectangle {
                                 id: nodeHalo
-                                visible: node.visible && (node.connected || root.connecting === node)
+                                visible: node.visible && (node.connected || root.connecting === node
+                                    || nodeMouseArea.containsMouse)
                                 width: node.dotDiameter + Theme.wifiHaloInset * 2
                                 height: width
                                 radius: width / 2
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 y: (node.dotDiameter - height) / 2
                                 scale: node.haloScale
-                                opacity: Theme.wifiHaloOpacity
+                                opacity: nodeMouseArea.containsMouse && !node.connected
+                                    ? Theme.wifiGraphFullOpacity : Theme.wifiHaloOpacity
                                 color: Theme.wifiAmbientTransparent
                                 border.color: Theme.wifiHaloColor
                                 border.width: Theme.wifiGraphLineMaskPadding
@@ -1780,6 +1865,7 @@ Scope {
                                 anchors.topMargin: node.dotDiameter + Theme.wifiNodeLabelGap
                                 width: parent.width
                                 spacing: Theme.gapSmall
+                                opacity: root.graphLabelOpacity(node)
 
                                 Text {
                                     width: parent.width
@@ -1795,15 +1881,14 @@ Scope {
 
                                 Text {
                                     width: parent.width
-                                    text: node.connected
-                                        ? "Connected • " + Math.round(node.signalStrength * 100) + "%"
-                                            + (root.linkDetails.band ? " • " + root.linkDetails.band : "")
-                                        : Math.round(node.signalStrength * 100) + "%"
+                                    text: node.detailLabel
                                     color: Theme.wifiMuted
                                     font.pixelSize: Theme.sizeTiny
                                     font.family: Theme.fontFamily
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
+                                    visible: node.known || node.connected
+                                        || node.signalStrength >= Theme.wifiGraphWeakSignalThreshold
                                 }
                             }
 

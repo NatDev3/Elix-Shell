@@ -87,11 +87,22 @@ Singleton {
     readonly property int wifiNodeLabelWidth: px(176)
     readonly property int wifiNodeLabelGap: px(4)
     readonly property int wifiNodeLabelHeight: px(34)
-    readonly property int wifiGraphNearRadius: px(34)
-    readonly property int wifiGraphScatterUnit: px(100)
-    readonly property real wifiGraphWideSpread: 0.58
-    readonly property int wifiGraphMeshDistance: px(100)
-    readonly property real wifiGraphMeshLineWidth: px(1)
+    readonly property real wifiGraphScatterWidthFraction: 0.48
+    readonly property real wifiGraphScatterHeightFraction: 0.48
+    readonly property real wifiGraphScatterSparseScale: 0.68
+    readonly property real wifiGraphScatterSparseInnerFraction: 0.54
+    readonly property real wifiGraphScatterFullInnerFraction: 0.38
+    readonly property int wifiGraphScatterFullCount: 18
+    readonly property real wifiGraphScatterGoldenAngle: 2.399963
+    readonly property real wifiGraphScatterHashJitter: 0.15
+    readonly property int wifiGraphOrbitPeriod: 240000
+    readonly property real wifiGraphLabelFadeZoom: 0.7
+    readonly property real wifiGraphWeakSignalThreshold: 0.4
+    readonly property real wifiGraphUnknownLowZoomLabelOpacity: 0.35
+    readonly property real wifiGraphWeakUnknownLabelOpacity: 0.62
+    readonly property real wifiGraphSavedLineOpacity: 0.28
+    readonly property int wifiGraphSavedLineWidth: px(1)
+    readonly property int wifiGraphNeighborHighlightDistance: px(100)
     readonly property real wifiGraphConnectedLineWidth: 1.4
     readonly property int wifiGraphLineMaskPadding: px(1)
     readonly property int wifiIntroDuration: 900
@@ -134,7 +145,6 @@ Singleton {
     readonly property real wifiMenuOvershoot: 1.5
     readonly property int wifiMenuScaleDuration: 400
     readonly property int wifiMenuOpacityDuration: 250
-    readonly property real wifiGraphMeshOpacity: 0.68
     readonly property real wifiGraphFullOpacity: 1.0
     readonly property real wifiGraphUnknownOpacity: 0.45
     readonly property real wifiGraphOffOpacity: 0.32
@@ -142,7 +152,7 @@ Singleton {
     readonly property real wifiNodeConnectedScale: 1.25
     readonly property int wifiGraphPhysicsInterval: 33
     readonly property real wifiGraphZoomMin: 0.4
-    readonly property real wifiGraphZoomDefault: 0.6
+    readonly property real wifiGraphZoomDefault: 0.75
     readonly property real wifiGraphZoomMax: 1.6
     readonly property real wifiGraphZoomStep: 0.05
     readonly property int wifiGraphZoomDuration: 180
@@ -155,7 +165,7 @@ Singleton {
     readonly property real wifiGraphPanSpringStrength: 0.16
     readonly property int wifiGraphDragThreshold: px(5)
     readonly property int wifiGraphRepulsionDistance: px(220)
-    readonly property real wifiGraphRepulsionStrength: 0.045
+    readonly property real wifiGraphRepulsionStrength: 0.08
     readonly property real wifiGraphSpringStrength: 0.004
     readonly property real wifiGraphConnectedSpringStrength: 0.035
     readonly property int wifiGraphConnectedAnchorRadius: px(110)
@@ -168,7 +178,6 @@ Singleton {
     readonly property real wifiGraphThrowFactor: 0.3
     readonly property real wifiGraphReleaseFactor: 0.3
     readonly property real wifiGraphFadedOpacity: 0.3
-    readonly property real wifiGraphDimLineOpacity: 0.14
     readonly property real wifiGraphDimConnectedOpacity: 0.2
     readonly property real wifiGraphHoverScale: 1.025
     readonly property color wifiGraphHoverLine: accent
