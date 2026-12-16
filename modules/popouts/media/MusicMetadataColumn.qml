@@ -162,6 +162,7 @@ ColumnLayout {
                     Text {
                         id: titleTextMain
                         text: Players.title !== "" ? Players.title : "Nothing playing"
+                        textFormat: Text.PlainText
                         color: Theme.mediaText
                         font.pixelSize: Theme.mediaTitleSize
                         font.family: Theme.fontFamily
@@ -172,6 +173,7 @@ ColumnLayout {
                     Text {
                         id: titleTextClone
                         text: titleTextMain.text
+                        textFormat: Text.PlainText
                         color: Theme.mediaText
                         font.pixelSize: Theme.mediaTitleSize
                         font.family: Theme.fontFamily
@@ -199,6 +201,7 @@ ColumnLayout {
 
         Text {
             text: Players.artist !== "" ? "By " + Players.artist : "By Unknown artist"
+            textFormat: Text.PlainText
             color: Theme.mediaText
             font.pixelSize: Theme.mediaBySize
             font.family: Theme.fontFamily
@@ -212,6 +215,7 @@ ColumnLayout {
         Text {
             visible: Players.album !== ""
             text: Players.album
+            textFormat: Text.PlainText
             color: Theme.mediaAccent
             font.pixelSize: Theme.mediaBySize
             font.family: Theme.fontFamily

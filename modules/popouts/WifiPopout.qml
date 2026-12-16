@@ -14,7 +14,6 @@ Scope {
     }
 
     readonly property bool mockMode: Quickshell.env("ELIX_WIFI_MOCK") === "1"
-        || !Networking.devices.values.some(d => d.type === DeviceType.Wifi)
     property bool mockWifiEnabled: true
     property var mockNetworks: []
     property var mockWifi: null
@@ -25,6 +24,10 @@ Scope {
     property var sorted: []
     property var nodeBySsid: Object.create(null)
     property var graphNodes: []
+    property var graphMasks: []
+    property int graphMaskCount: 0
+    property var graphLineIntervals: []
+    property var graphLineIntervalPool: []
     property real graphPanX: 0
     property real graphPanY: 0
     property real graphPanVelocityX: 0
@@ -58,6 +61,8 @@ Scope {
     property bool initialized: false
     readonly property var connectedNet: root.sorted.find(n => n.connected) ?? null
     readonly property bool wifiEnabled: root.mockMode ? root.mockWifiEnabled : Networking.wifiEnabled
+    readonly property bool wifiDeviceAvailable: root.mockMode
+        || Networking.devices.values.some(d => d.type === DeviceType.Wifi)
 
     Behavior on graphZoom {
         enabled: !root.viewResetting
@@ -87,7 +92,11 @@ Scope {
         if (detailsProc.running) detailsProc.running = false;
         refreshDetails();
     }
-    onWifiChanged: if (root.initialized) refresh()
+    onWifiChanged: {
+        if (!root.initialized) return;
+        refresh();
+        if (Popouts.wifiOpen && root.wifi) root.wifi.scannerEnabled = true;
+    }
     onMockModeChanged: {
         if (root.initialized) {
             if (root.mockMode && root.mockNetworks.length === 0) root.initMockNetworks();
@@ -96,7 +105,7 @@ Scope {
     }
 
     function refresh() {
-        const best = {};
+        const best = Object.create(null);
         for (const network of root.wifi?.networks.values ?? []) {
             if (!network.name) continue;
             const current = best[network.name];
@@ -133,6 +142,10 @@ Scope {
             node.known = network.known;
             node.connected = network.connected;
             node.network = network;
+            if (node.connected && root.connectionErrorNode === node) {
+                root.connectionError = "";
+                root.connectionErrorNode = null;
+            }
             node.anchorX = root.anchorXFor(node, node.spreadX, node.spreadY);
             node.anchorY = root.anchorYFor(node, node.spreadX, node.spreadY);
             if (node.connected) root.clampConnectedNode(node);
@@ -143,6 +156,13 @@ Scope {
         for (const name in root.nodeBySsid) {
             const node = root.nodeBySsid[name];
             if (!activeNodes.includes(node)) node.visible = false;
+        }
+
+        if (root.hoveredNode && !activeNodes.includes(root.hoveredNode)) root.hoveredNode = null;
+        if (root.menuNode && !activeNodes.includes(root.menuNode)) root.closeNodeMenu();
+        if (root.connecting && !activeNodes.includes(root.connecting)) {
+            connectionTimeout.stop();
+            root.connecting = null;
         }
 
         root.graphNodes = activeNodes;
@@ -246,6 +266,8 @@ Scope {
         root.menuNode = null;
         root.menuPassword = "";
         root.passwordVisible = false;
+        root.connectionError = "";
+        root.connectionErrorNode = null;
     }
 
     function submitMenuPassword() {
@@ -305,66 +327,101 @@ Scope {
         root.clampConnectedNode(node);
     }
 
-    function segmentBoxInterval(x1, y1, x2, y2, left, top, right, bottom) {
+    function segmentBoxInterval(x1, y1, x2, y2, left, top, right, bottom, result) {
         const dx = x2 - x1;
         const dy = y2 - y1;
         let start = 0;
         let end = 1;
-        const p = [-dx, dx, -dy, dy];
-        const q = [x1 - left, right - x1, y1 - top, bottom - y1];
-        for (let i = 0; i < p.length; i++) {
-            if (p[i] === 0) {
-                if (q[i] < 0) return null;
-                continue;
-            }
-            const t = q[i] / p[i];
-            if (p[i] < 0) start = Math.max(start, t);
-            else end = Math.min(end, t);
-            if (start > end) return null;
+        if (dx === 0) {
+            if (x1 < left || x1 > right) return false;
+        } else {
+            const tx1 = (left - x1) / dx;
+            const tx2 = (right - x1) / dx;
+            start = Math.max(start, Math.min(tx1, tx2));
+            end = Math.min(end, Math.max(tx1, tx2));
+            if (start > end) return false;
         }
-        return [start, end];
+        if (dy === 0) {
+            if (y1 < top || y1 > bottom) return false;
+        } else {
+            const ty1 = (top - y1) / dy;
+            const ty2 = (bottom - y1) / dy;
+            start = Math.max(start, Math.min(ty1, ty2));
+            end = Math.min(end, Math.max(ty1, ty2));
+            if (start > end) return false;
+        }
+        if (end < 0 || start > 1) return false;
+        result[0] = Math.max(0, start);
+        result[1] = Math.min(1, end);
+        return true;
     }
 
-    function drawGraphLine(ctx, x1, y1, x2, y2, maskLabels) {
-        const blocked = [];
-        const linePadding = Theme.wifiGraphLineMaskPadding;
-        const hideLabels = maskLabels !== false;
-        const addMaskRect = (left, top, width, height) => {
-            const interval = root.segmentBoxInterval(x1, y1, x2, y2,
-                left - linePadding, top - linePadding,
-                left + width + linePadding, top + height + linePadding);
-            if (interval) blocked.push(interval);
-        };
+    function addGraphMask(left, top, width, height, isLabel) {
+        let mask = root.graphMasks[root.graphMaskCount];
+        if (!mask) mask = root.graphMasks[root.graphMaskCount] = {};
+        mask.left = left;
+        mask.top = top;
+        mask.right = left + width;
+        mask.bottom = top + height;
+        mask.isLabel = isLabel;
+        root.graphMaskCount++;
+    }
+
+    function prepareGraphMasks() {
+        root.graphMaskCount = 0;
         const mainCenterX = graphArea.width / 2;
         const mainCenterY = graphArea.height / 2;
-        addMaskRect(mainCenterX - Theme.wifiMainNodeDiameter / 2,
+        root.addGraphMask(mainCenterX - Theme.wifiMainNodeDiameter / 2,
             mainCenterY - Theme.wifiMainNodeDiameter / 2,
-            Theme.wifiMainNodeDiameter, Theme.wifiMainNodeDiameter);
-        if (hideLabels) {
-            addMaskRect(mainNode.x,
-                mainNode.y + Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap,
-                mainNode.width, Theme.wifiMainLabelHeight);
-        }
+            Theme.wifiMainNodeDiameter, Theme.wifiMainNodeDiameter, false);
+        root.addGraphMask(mainNode.x,
+            mainNode.y + Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap,
+            mainNode.width, Theme.wifiMainLabelHeight, true);
         for (const node of root.graphNodes) {
             const scale = node.scale;
             const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
             const dotSize = node.dotDiameter * scale;
             const dotCenterY = node.graphY + centerOffset * (1 - scale);
-            addMaskRect(node.graphX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize);
+            root.addGraphMask(node.graphX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize, false);
+            const labelWidth = node.width * scale;
+            const labelHeight = Theme.wifiNodeLabelHeight * scale;
+            const labelCenterY = node.graphY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
+            root.addGraphMask(node.graphX - labelWidth / 2, labelCenterY - labelHeight / 2,
+                labelWidth, labelHeight, true);
+        }
+    }
 
-            if (hideLabels) {
-                const labelWidth = node.width * scale;
-                const labelHeight = Theme.wifiNodeLabelHeight * scale;
-                const labelCenterY = node.graphY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
-                addMaskRect(node.graphX - labelWidth / 2, labelCenterY - labelHeight / 2, labelWidth, labelHeight);
+    function drawGraphLine(ctx, x1, y1, x2, y2, maskLabels) {
+        const intervals = root.graphLineIntervals;
+        intervals.length = 0;
+        let intervalCount = 0;
+        const linePadding = Theme.wifiGraphLineMaskPadding;
+        const hideLabels = maskLabels !== false;
+        const lineLeft = Math.min(x1, x2) - linePadding;
+        const lineRight = Math.max(x1, x2) + linePadding;
+        const lineTop = Math.min(y1, y2) - linePadding;
+        const lineBottom = Math.max(y1, y2) + linePadding;
+        for (let i = 0; i < root.graphMaskCount; i++) {
+            const mask = root.graphMasks[i];
+            if ((!hideLabels && mask.isLabel) || mask.right + linePadding < lineLeft
+                || mask.left - linePadding > lineRight || mask.bottom + linePadding < lineTop
+                || mask.top - linePadding > lineBottom) continue;
+            let interval = root.graphLineIntervalPool[intervalCount];
+            if (!interval) interval = root.graphLineIntervalPool[intervalCount] = [0, 0];
+            if (root.segmentBoxInterval(x1, y1, x2, y2,
+                mask.left - linePadding, mask.top - linePadding,
+                mask.right + linePadding, mask.bottom + linePadding, interval)) {
+                intervals.push(interval);
+                intervalCount++;
             }
         }
-        blocked.sort((a, b) => a[0] - b[0]);
-        const merged = [];
-        for (const interval of blocked) {
-            const last = merged[merged.length - 1];
+        intervals.sort((a, b) => a[0] - b[0]);
+        let mergedCount = 0;
+        for (let i = 0; i < intervals.length; i++) {
+            const interval = intervals[i];
+            const last = intervals[mergedCount - 1];
             if (last && interval[0] <= last[1]) last[1] = Math.max(last[1], interval[1]);
-            else merged.push(interval.slice());
+            else intervals[mergedCount++] = interval;
         }
         let cursor = 0;
         const drawPart = (start, end) => {
@@ -374,7 +431,8 @@ Scope {
             ctx.lineTo(x1 + (x2 - x1) * end, y1 + (y2 - y1) * end);
             ctx.stroke();
         };
-        for (const interval of merged) {
+        for (let i = 0; i < mergedCount; i++) {
+            const interval = intervals[i];
             drawPart(cursor, interval[0]);
             cursor = Math.max(cursor, interval[1]);
         }
@@ -446,7 +504,7 @@ Scope {
             const mainDistanceSquared = mainDx * mainDx + mainDy * mainDy;
             if (mainDistanceSquared < radiusSquared) {
                 let mainDistance = Math.sqrt(mainDistanceSquared);
-                const mainSeparation = (a.width + mainNode.width) / 2 + Theme.gap;
+                const mainSeparation = (a.dotDiameter * a.scale + Theme.wifiMainNodeDiameter) / 2 + Theme.gap;
                 if (mainDistance < mainSeparation) {
                     if (mainDistance < 0.001) {
                         mainDx = Math.cos(root.hashSsid(a.ssid));
@@ -461,22 +519,29 @@ Scope {
             for (let j = 0; j < nodes.length; j++) {
                 if (i === j) continue;
                 const b = nodes[j];
+                const aScale = a.scale;
+                const bScale = b.scale;
+                const aCenterY = a.graphY + (a.height - a.dotDiameter) / 2;
+                const bCenterY = b.graphY + (b.height - b.dotDiameter) / 2;
                 let dx = a.graphX - b.graphX;
-                let dy = a.graphY - b.graphY;
+                let dy = aCenterY - bCenterY;
                 let distanceSquared = dx * dx + dy * dy;
                 if (distanceSquared >= radiusSquared) continue;
-                let distance = Math.sqrt(distanceSquared);
-                const separation = (a.width + b.width) / 2 + Theme.gap;
-                if (distance < separation) {
-                    if (distance < 0.001) {
+                const overlapX = (a.width * aScale + b.width * bScale) / 2 + Theme.gap - Math.abs(dx);
+                const overlapY = (a.height * aScale + b.height * bScale) / 2 + Theme.gap - Math.abs(dy);
+                if (overlapX > 0 && overlapY > 0) {
+                    let direction = dx < 0 ? -1 : 1;
+                    if (dx === 0) {
                         const angle = ((root.hashSsid(a.ssid) ^ root.hashSsid(b.ssid)) >>> 0) / 4294967296 * Math.PI * 2;
-                        dx = Math.cos(angle);
-                        dy = Math.sin(angle);
-                        distance = 1;
+                        direction = Math.cos(angle) < 0 ? -1 : 1;
                     }
-                    const force = (separation - distance) * Theme.wifiGraphRepulsionStrength / distance;
-                    ax += dx * force;
-                    ay += dy * force;
+                    if (overlapX <= overlapY) {
+                        ax += direction * overlapX * Theme.wifiGraphRepulsionStrength;
+                    } else {
+                        let yDirection = dy < 0 ? -1 : 1;
+                        if (dy === 0) yDirection = direction;
+                        ay += yDirection * overlapY * Theme.wifiGraphRepulsionStrength;
+                    }
                 }
             }
             a.velocityX = Math.max(-Theme.wifiGraphMaxSpeed, Math.min(Theme.wifiGraphMaxSpeed,
@@ -612,6 +677,11 @@ Scope {
     function connect(network) {
         if (network.connected) return;
         if (root.connecting) return;
+        if (!root.wifiEnabled) {
+            root.connectionError = "Wi-Fi is off";
+            root.connectionErrorNode = root.nodeBySsid[network.name] ?? null;
+            return;
+        }
         if (root.secured(network) && !network.known) {
             root.openNodeMenu(root.nodeBySsid[network.name]);
             return;
@@ -626,6 +696,11 @@ Scope {
 
     function connectWithPsk(network, password) {
         if (root.connecting || password.length < Theme.wifiPasswordMinimumLength) return;
+        if (!root.wifiEnabled) {
+            root.connectionError = "Wi-Fi is off";
+            root.connectionErrorNode = root.nodeBySsid[network.name] ?? null;
+            return;
+        }
         root.connecting = root.nodeBySsid[network.name] ?? null;
         root.connectionError = "";
         root.connectionErrorNode = null;
@@ -761,7 +836,15 @@ Scope {
     Connections {
         target: Popouts
         function onWifiOpenChanged() {
-            if (Popouts.wifiOpen) root.resetGraphPan();
+            if (Popouts.wifiOpen) {
+                root.resetGraphPan();
+                root.refresh();
+                if (root.wifi) root.wifi.scannerEnabled = true;
+            } else {
+                root.closeNodeMenu();
+                root.hoveredNode = null;
+                if (root.wifi) root.wifi.scannerEnabled = false;
+            }
         }
     }
 
@@ -910,7 +993,16 @@ Scope {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 if (root.mockMode) root.mockWifiEnabled = !root.mockWifiEnabled;
-                                else Networking.wifiEnabled = !Networking.wifiEnabled;
+                                else {
+                                    Networking.wifiEnabled = !Networking.wifiEnabled;
+                                    if (Networking.wifiEnabled === false) {
+                                        connectionTimeout.stop();
+                                        const cancelledNode = root.connecting;
+                                        root.connecting = null;
+                                        root.connectionError = "Wi-Fi is off";
+                                        root.connectionErrorNode = root.menuNode ?? cancelledNode;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1000,6 +1092,7 @@ Scope {
                         onPaint: {
                             const ctx = getContext("2d");
                             ctx.clearRect(0, 0, width, height);
+                            root.prepareGraphMasks();
 
                             for (let i = 0; i < root.graphNodes.length; i++) {
                                 const a = root.graphNodes[i];
@@ -1400,6 +1493,7 @@ Scope {
                                 Text {
                                     width: parent.width
                                     text: node.ssid
+                                    textFormat: Text.PlainText
                                     color: Theme.text
                                     font.pixelSize: Theme.sizeSmall
                                     font.family: Theme.fontFamily
@@ -1501,8 +1595,9 @@ Scope {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: Theme.wifiMainNodeDiameter / 2
                             + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight + Theme.gap
-                        visible: root.wifiEnabled && root.sorted.length === 0
-                        text: "No networks found"
+                        visible: root.sorted.length === 0
+                        text: !root.wifiDeviceAvailable ? "No Wi-Fi adapter found"
+                            : root.wifiEnabled ? "No networks found" : "Wi-Fi is off"
                         color: Theme.wifiMuted
                         font.pixelSize: Theme.sizeSmall
                         font.family: Theme.fontFamily

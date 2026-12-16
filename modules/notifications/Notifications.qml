@@ -35,6 +35,7 @@ PanelWindow {
                 anchors.top: parent.top
                 anchors.topMargin: Theme.gapSmall
                 text: modelData.summary
+                textFormat: Text.PlainText
                 color: Theme.text
                 font.pixelSize: Theme.sizeLabel
                 font.family: Theme.fontFamily
@@ -49,6 +50,7 @@ PanelWindow {
                 anchors.top: summaryText.bottom
                 anchors.topMargin: Theme.gapSmall
                 text: modelData.body
+                textFormat: Text.PlainText
                 color: Theme.muted
                 font.pixelSize: Theme.sizeSmall
                 font.family: Theme.fontFamily

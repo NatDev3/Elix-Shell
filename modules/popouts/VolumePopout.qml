@@ -261,6 +261,7 @@ Scope {
                                             anchors.verticalCenter: parent.verticalCenter
                                             elide: Text.ElideRight
                                             text: Audio.nodeName(modelData)
+                                            textFormat: Text.PlainText
                                             color: modelData === Audio.sink ? Theme.accent : Theme.text
                                             font.pixelSize: Theme.sizeBody
                                             font.family: Theme.fontFamily
@@ -323,6 +324,7 @@ Scope {
                                             anchors.verticalCenter: parent.verticalCenter
                                             elide: Text.ElideRight
                                             text: Audio.nodeName(modelData)
+                                            textFormat: Text.PlainText
                                             color: modelData === Audio.source ? Theme.accent : Theme.text
                                             font.pixelSize: Theme.sizeBody
                                             font.family: Theme.fontFamily

@@ -192,6 +192,7 @@ Scope {
                             width: parent.width
                             horizontalAlignment: Text.AlignHCenter
                             text: BtAgent.prompt?.device?.name ?? "Bluetooth device"
+                            textFormat: Text.PlainText
                             color: Theme.text
                             font.pixelSize: Theme.sizeLabel
                             font.family: Theme.fontFamily
@@ -349,6 +350,7 @@ Scope {
                                 anchors.rightMargin: Theme.gapSmall
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: dev.name
+                                textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 color: dev.connected || dev.bonded ? Theme.text : Theme.muted
                                 font.pixelSize: Theme.sizeBody

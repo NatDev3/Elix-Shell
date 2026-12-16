@@ -15,6 +15,7 @@ Scope {
     property bool dragging: false
     property point dragStart: Qt.point(0, 0)
     property bool hasDrag: false
+    property bool infoReady: false
 
     function windowAt(x, y) {
         // windows is sorted topmost first, so the first hit wins.
@@ -56,6 +57,10 @@ Scope {
         crop.width = w;
         crop.height = h;
         const path = Screenshot.scratchPath();
+        if (!path) {
+            Screenshot.notifyMissingRuntime();
+            return;
+        }
         Screenshot.busy = true;
         // grabToImage multiplies the requested size by the window's
         // device pixel ratio, so asking for w x h yields pw x ph pixels.
@@ -96,7 +101,9 @@ Scope {
                 const specialId = root.mon?.specialWorkspace?.name ? root.mon.specialWorkspace.id : null;
                 const list = (parts[1] ?? []).filter(c => c.mapped && !c.hidden && c.monitor === screenName
                     && (c.workspace?.id === activeId || (specialId !== null && c.workspace?.id === specialId) || c.pinned));
-                list.sort((a, b) => (b.focusHistoryID ?? 0) - (a.focusHistoryID ?? 0));
+                // Hyprland assigns 0 to the most recently focused window.
+                list.sort((a, b) => (a.focusHistoryID ?? Number.MAX_SAFE_INTEGER)
+                    - (b.focusHistoryID ?? Number.MAX_SAFE_INTEGER));
                 root.windows = list.map(c => ({
                     x: c.at[0] - (root.mon?.x ?? 0),
                     y: c.at[1] - (root.mon?.y ?? 0),
@@ -104,8 +111,16 @@ Scope {
                     h: c.size[1],
                     title: c.title
                 }));
+                root.infoReady = true;
+                infoTimeout.stop();
             }
         }
+    }
+
+    Timer {
+        id: infoTimeout
+        interval: 700
+        onTriggered: root.infoReady = true
     }
 
     PanelWindow {
@@ -125,10 +140,16 @@ Scope {
                 root.hoverWin = null;
                 root.dragging = false;
                 root.hasDrag = false;
+                root.windows = [];
+                root.infoReady = false;
                 capture.captureSource = win.screen;
+                infoTimeout.restart();
+                if (info.running) info.running = false;
                 info.running = true;
                 keys.forceActiveFocus();
             } else {
+                infoTimeout.stop();
+                info.running = false;
                 capture.captureSource = null;
             }
         }

@@ -395,6 +395,7 @@ PanelWindow {
                     anchors.rightMargin: Theme.gap
                     anchors.verticalCenter: parent.verticalCenter
                     text: menuRow.modelData?.text ?? ""
+                    textFormat: Text.PlainText
                     color: Theme.text
                     font.pixelSize: Theme.sizeBody
                     font.family: Theme.fontFamily

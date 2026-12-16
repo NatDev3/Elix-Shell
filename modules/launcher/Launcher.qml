@@ -92,6 +92,7 @@ Scope {
                             anchors.leftMargin: Theme.gap
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.name
+                            textFormat: Text.PlainText
                             color: ListView.isCurrentItem ? Theme.accent : Theme.text
                             font.pixelSize: Theme.sizeLabel
                             font.family: Theme.fontFamily

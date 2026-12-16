@@ -239,6 +239,7 @@ PanelWindow {
                         id: titleText
                         width: mediaChip.textMaxWidth
                         text: Players.title
+                        textFormat: Text.PlainText
                         color: chipArea.hoverReady ? Theme.accent : Theme.text
                         Behavior on color {
                             ColorAnimation { duration: Theme.barHoverDuration; easing.type: Easing.OutCubic }
@@ -254,6 +255,7 @@ PanelWindow {
                         visible: text !== "" && mediaChip.textMaxWidth >= 100
                         width: mediaChip.textMaxWidth
                         text: Players.artist
+                        textFormat: Text.PlainText
                         color: Theme.muted
                         font.pixelSize: Theme.sizeTiny
                         font.family: Theme.fontFamily

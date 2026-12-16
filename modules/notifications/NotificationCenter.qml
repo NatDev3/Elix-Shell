@@ -70,9 +70,78 @@ Scope {
                     }
                 }
 
+                Rectangle {
+                    id: airplaneCard
+                    width: parent.width
+                    height: Theme.rowHeight
+                    radius: Theme.radiusPanel
+                    color: airplaneMouse.containsMouse ? Theme.hover : Theme.card
+                    border.width: Radios.airplaneMode ? Theme.borderWidth : 0
+                    border.color: Theme.accent
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.pad
+                        anchors.rightMargin: Theme.pad
+                        spacing: Theme.gap
+
+                        Text {
+                            text: "󰀝"
+                            width: Theme.barStatusSlot
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Radios.airplaneMode ? Theme.accent : Theme.text
+                            font.pixelSize: Theme.barStatusIconSize
+                            font.family: Theme.iconFontFamily
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - Theme.barStatusSlot - Theme.wifiToggleTrackWidth - Theme.gap * 2
+                            Text {
+                                text: "Airplane mode"
+                                color: Theme.text
+                                font.pixelSize: Theme.sizeBody
+                                font.family: Theme.fontFamily
+                                font.bold: true
+                            }
+                            Text {
+                                text: "Wi-Fi and Bluetooth"
+                                color: Theme.muted
+                                font.pixelSize: Theme.sizeTiny
+                                font.family: Theme.fontFamily
+                            }
+                        }
+
+                        Rectangle {
+                            width: Theme.wifiToggleTrackWidth
+                            height: Theme.wifiToggleTrackHeight
+                            radius: height / 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Radios.airplaneMode ? Theme.accent : Theme.wifiToggleOff
+                            Rectangle {
+                                width: Theme.wifiToggleThumbSize
+                                height: width
+                                radius: width / 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: Radios.airplaneMode ? parent.width - width - Theme.wifiToggleInset : Theme.wifiToggleInset
+                                color: Theme.bg
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: airplaneMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: Radios.toggleAirplaneMode()
+                    }
+                }
+
                 ListView {
                     width: parent.width
-                    height: parent.height - Theme.headerHeight - Theme.gap
+                    height: parent.height - Theme.headerHeight - airplaneCard.height - Theme.gap * 2
                     clip: true
                     spacing: Theme.gap
                     model: Notifs.list
@@ -90,6 +159,7 @@ Scope {
                             anchors.top: parent.top
                             anchors.topMargin: Theme.gapSmall
                             text: modelData.summary
+                            textFormat: Text.PlainText
                             color: Theme.text
                             font.pixelSize: Theme.sizeLabel
                             font.family: Theme.fontFamily
@@ -104,6 +174,7 @@ Scope {
                             anchors.top: summaryText.bottom
                             anchors.topMargin: Theme.gapSmall
                             text: modelData.body
+                            textFormat: Text.PlainText
                             color: Theme.muted
                             font.pixelSize: Theme.sizeSmall
                             font.family: Theme.fontFamily
