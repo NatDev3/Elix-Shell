@@ -87,14 +87,13 @@ Singleton {
     readonly property int wifiNodeLabelWidth: px(176)
     readonly property int wifiNodeLabelGap: px(4)
     readonly property int wifiNodeLabelHeight: px(34)
-    readonly property real wifiGraphScatterWidthFraction: 0.48
-    readonly property real wifiGraphScatterHeightFraction: 0.48
-    readonly property real wifiGraphScatterSparseScale: 0.68
-    readonly property real wifiGraphScatterSparseInnerFraction: 0.54
-    readonly property real wifiGraphScatterFullInnerFraction: 0.38
-    readonly property int wifiGraphScatterFullCount: 18
-    readonly property real wifiGraphScatterGoldenAngle: 2.399963
-    readonly property real wifiGraphScatterHashJitter: 0.15
+    readonly property real wifiGraphOuterRingWidthFraction: 0.48
+    readonly property real wifiGraphOuterRingHeightFraction: 0.46
+    readonly property real wifiGraphInnerRingWidthFraction: 0.3
+    readonly property real wifiGraphInnerRingHeightFraction: 0.29
+    readonly property real wifiGraphSparseRingMinScale: 0.42
+    readonly property real wifiGraphSparseRingMaxScale: 0.86
+    readonly property int wifiGraphSparseRingFullCount: 6
     readonly property int wifiGraphOrbitPeriod: 240000
     readonly property real wifiGraphLabelFadeZoom: 0.7
     readonly property real wifiGraphWeakSignalThreshold: 0.4
@@ -173,6 +172,7 @@ Singleton {
     readonly property real wifiGraphTetherResistance: 0.2
     readonly property real wifiGraphDamping: 0.88
     readonly property real wifiGraphWander: 0.025
+    readonly property int wifiGraphWanderPeriod: 7800
     readonly property real wifiGraphMaxSpeed: px(6)
     readonly property real wifiGraphPanMaxSpeed: px(12)
     readonly property real wifiGraphThrowFactor: 0.3
