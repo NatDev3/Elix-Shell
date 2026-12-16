@@ -28,6 +28,20 @@ Scope {
     property int graphMaskCount: 0
     property var graphLineIntervals: []
     property var graphLineIntervalPool: []
+    property real introClockMs: 0
+    property real introDeadlineMs: Theme.wifiIntroDuration
+    property bool introRunning: false
+    property real scanRippleClockMs: 0
+    readonly property real introProgress: Math.min(Theme.wifiGraphFullOpacity,
+        root.introClockMs / Theme.wifiIntroDuration)
+    readonly property real mainIntroScale: root.easeOutBack(
+        root.introProgress * Theme.wifiIntroDuration / Theme.wifiIntroMainDuration,
+        Theme.wifiIntroOvershoot)
+    readonly property real headerIntroProgress: root.easeOutQuint(
+        root.introProgress * Theme.wifiIntroDuration / Theme.wifiIntroHeaderDuration)
+    readonly property real mainRenderX: graphArea.width / 2
+    readonly property real mainRenderY: mainNode.y + mainNode.height / 2
+        + (Theme.wifiMainNodeDiameter / 2 - mainNode.height / 2) * mainNode.scale
     property real graphPanX: 0
     property real graphPanY: 0
     property real graphPanVelocityX: 0
@@ -51,6 +65,9 @@ Scope {
     property real menuY: 0
     property string menuPassword: ""
     property bool passwordVisible: false
+    property bool menuOpenerLeft: true
+    property real menuScaleValue: Theme.wifiMenuClosedScale
+    property real menuOpacity: 0
     property var linkedNode: null
     property real connectedLinkProgress: 0
     property var linkDetails: ({})
@@ -63,6 +80,8 @@ Scope {
     readonly property bool wifiEnabled: root.mockMode ? root.mockWifiEnabled : Networking.wifiEnabled
     readonly property bool wifiDeviceAvailable: root.mockMode
         || Networking.devices.values.some(d => d.type === DeviceType.Wifi)
+    readonly property string graphMeshStroke: Theme.wifiMesh.toString()
+    readonly property string graphHoverStroke: Theme.wifiGraphHoverLine.toString()
 
     Behavior on graphZoom {
         enabled: !root.viewResetting
@@ -79,6 +98,99 @@ Scope {
         NumberAnimation { target: root; property: "graphPanY"; to: 0; duration: Theme.wifiGraphResetDuration; easing.type: Easing.OutCubic }
         NumberAnimation { target: root; property: "graphZoom"; to: Theme.wifiGraphZoomDefault; duration: Theme.wifiGraphResetDuration; easing.type: Easing.OutCubic }
         onFinished: root.viewResetting = false
+    }
+
+    NumberAnimation {
+        id: introClockAnimation
+        target: root
+        property: "introClockMs"
+        from: 0
+        to: root.introDeadlineMs
+        duration: root.introDeadlineMs
+        easing.type: Easing.Linear
+        onFinished: root.introRunning = false
+    }
+
+    NumberAnimation {
+        id: scanRippleClockAnimation
+        target: root
+        property: "scanRippleClockMs"
+        from: 0
+        to: Theme.wifiScanRippleDuration
+        duration: Theme.wifiScanRippleDuration
+        loops: Animation.Infinite
+        running: Popouts.wifiOpen && root.wifiEnabled && root.connectedNet === null
+    }
+
+    ParallelAnimation {
+        id: menuEntranceAnimation
+        NumberAnimation {
+            target: root
+            property: "menuScaleValue"
+            from: Theme.wifiMenuClosedScale
+            to: Theme.wifiGraphFullOpacity
+            duration: Theme.wifiMenuScaleDuration
+            easing.type: Easing.OutBack
+            easing.overshoot: Theme.wifiMenuOvershoot
+        }
+        NumberAnimation {
+            target: root
+            property: "menuOpacity"
+            from: 0
+            to: Theme.wifiGraphFullOpacity
+            duration: Theme.wifiMenuOpacityDuration
+            easing.type: Easing.OutSine
+        }
+    }
+
+    function easeOutQuint(progress) {
+        const t = Math.max(0, Math.min(Theme.wifiGraphFullOpacity, progress));
+        return Theme.wifiGraphFullOpacity - Math.pow(Theme.wifiGraphFullOpacity - t, Theme.wifiIntroQuintPower);
+    }
+
+    function easeOutBack(progress, overshoot) {
+        const t = Math.max(0, Math.min(Theme.wifiGraphFullOpacity, progress));
+        const shifted = t - Theme.wifiGraphFullOpacity;
+        return Theme.wifiGraphFullOpacity + (overshoot + Theme.wifiGraphFullOpacity) * shifted * shifted * shifted
+            + overshoot * shifted * shifted;
+    }
+
+    function extendIntroDeadline(deadline) {
+        if (deadline <= root.introDeadlineMs) return;
+        root.introDeadlineMs = deadline;
+        if (!root.introRunning) return;
+        introClockAnimation.stop();
+        introClockAnimation.from = root.introClockMs;
+        introClockAnimation.to = root.introDeadlineMs;
+        introClockAnimation.duration = root.introDeadlineMs - root.introClockMs;
+        introClockAnimation.restart();
+    }
+
+    function startWifiIntro() {
+        introClockAnimation.stop();
+        root.introRunning = false;
+        root.introClockMs = 0;
+        root.introDeadlineMs = Theme.wifiIntroDuration;
+        for (let i = 0; i < root.graphNodes.length; i++) {
+            const node = root.graphNodes[i];
+            if (!node.visible) continue;
+            node.introSnapped = false;
+            node.introStartMs = i * Theme.wifiIntroNodeStagger;
+            root.introDeadlineMs = Math.max(root.introDeadlineMs,
+                node.introStartMs + Theme.wifiIntroNodePositionDuration);
+        }
+        root.introRunning = true;
+        introClockAnimation.from = 0;
+        introClockAnimation.to = root.introDeadlineMs;
+        introClockAnimation.duration = root.introDeadlineMs;
+        introClockAnimation.restart();
+    }
+
+    function stopWifiIntro() {
+        introClockAnimation.stop();
+        root.introRunning = false;
+        root.introClockMs = 0;
+        root.introDeadlineMs = Theme.wifiIntroDuration;
     }
 
     onConnectedNetChanged: {
@@ -120,8 +232,10 @@ Scope {
         root.sorted = names.map(name => best[name]);
 
         const activeNodes = [];
-        for (const network of root.sorted) {
+        for (let i = 0; i < root.sorted.length; i++) {
+            const network = root.sorted[i];
             let node = root.nodeBySsid[network.name];
+            const entering = !node || !node.visible;
             if (!node) {
                 const spread = root.scatterFor(network.name, root.sorted.length);
                 node = wifiNodeComponent.createObject(nodeLayer, {
@@ -138,6 +252,13 @@ Scope {
                 root.nodeBySsid[network.name] = node;
             }
 
+            if (entering) {
+                node.introSnapped = !root.introRunning;
+                node.introStartMs = root.introRunning
+                    ? root.introClockMs + i * Theme.wifiIntroNodeStagger : 0;
+                if (root.introRunning)
+                    root.extendIntroDeadline(node.introStartMs + Theme.wifiIntroNodePositionDuration);
+            }
             node.signalStrength = Math.max(0, Math.min(1, network.signalStrength ?? 0));
             node.known = network.known;
             node.connected = network.connected;
@@ -247,6 +368,7 @@ Scope {
         const right = dot.x + gap;
         const left = dot.x - gap - nodeMenu.width;
         const fitsRight = right + nodeMenu.width <= graphArea.width - margin;
+        root.menuOpenerLeft = fitsRight;
         root.menuX = Math.max(margin, Math.min(graphArea.width - nodeMenu.width - margin, fitsRight ? right : left));
         root.menuY = Math.max(margin, Math.min(graphArea.height - nodeMenu.height - margin, dot.y - nodeMenu.height / 2));
     }
@@ -258,14 +380,22 @@ Scope {
             root.connectionError = "";
             root.connectionErrorNode = null;
         }
+        menuEntranceAnimation.stop();
+        root.menuScaleValue = Theme.wifiMenuClosedScale;
+        root.menuOpacity = 0;
         root.menuNode = node;
+        root.positionNodeMenu();
+        menuEntranceAnimation.restart();
         Qt.callLater(root.positionNodeMenu);
     }
 
     function closeNodeMenu() {
+        menuEntranceAnimation.stop();
         root.menuNode = null;
         root.menuPassword = "";
         root.passwordVisible = false;
+        root.menuScaleValue = Theme.wifiMenuClosedScale;
+        root.menuOpacity = 0;
         root.connectionError = "";
         root.connectionErrorNode = null;
     }
@@ -356,6 +486,26 @@ Scope {
         return true;
     }
 
+    function sortGraphIntervals(intervals) {
+        for (let i = 1; i < intervals.length; i++) {
+            const current = intervals[i];
+            let j = i;
+            while (j > 0 && intervals[j - 1][0] > current[0]) {
+                intervals[j] = intervals[j - 1];
+                j--;
+            }
+            intervals[j] = current;
+        }
+    }
+
+    function drawGraphSegment(ctx, x1, y1, x2, y2, start, end) {
+        if (end <= start) return;
+        ctx.beginPath();
+        ctx.moveTo(x1 + (x2 - x1) * start, y1 + (y2 - y1) * start);
+        ctx.lineTo(x1 + (x2 - x1) * end, y1 + (y2 - y1) * end);
+        ctx.stroke();
+    }
+
     function addGraphMask(left, top, width, height, isLabel) {
         let mask = root.graphMasks[root.graphMaskCount];
         if (!mask) mask = root.graphMasks[root.graphMaskCount] = {};
@@ -369,24 +519,28 @@ Scope {
 
     function prepareGraphMasks() {
         root.graphMaskCount = 0;
-        const mainCenterX = graphArea.width / 2;
-        const mainCenterY = graphArea.height / 2;
-        root.addGraphMask(mainCenterX - Theme.wifiMainNodeDiameter / 2,
-            mainCenterY - Theme.wifiMainNodeDiameter / 2,
-            Theme.wifiMainNodeDiameter, Theme.wifiMainNodeDiameter, false);
-        root.addGraphMask(mainNode.x,
-            mainNode.y + Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap,
-            mainNode.width, Theme.wifiMainLabelHeight, true);
+        const mainCenterX = root.mainRenderX;
+        const mainCenterY = root.mainRenderY;
+        const mainDotSize = Theme.wifiMainNodeDiameter * mainNode.scale;
+        root.addGraphMask(mainCenterX - mainDotSize / 2,
+            mainCenterY - mainDotSize / 2,
+            mainDotSize, mainDotSize, false);
+        const labelCenterY = mainCenterY + (Theme.wifiMainNodeDiameter / 2
+            + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight / 2) * mainNode.scale;
+        const labelWidth = mainNode.width * mainNode.scale;
+        const labelHeight = Theme.wifiMainLabelHeight * mainNode.scale;
+        root.addGraphMask(mainCenterX - labelWidth / 2, labelCenterY - labelHeight / 2,
+            labelWidth, labelHeight, true);
         for (const node of root.graphNodes) {
             const scale = node.scale;
             const centerOffset = (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2;
             const dotSize = node.dotDiameter * scale;
-            const dotCenterY = node.graphY + centerOffset * (1 - scale);
-            root.addGraphMask(node.graphX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize, false);
+            const dotCenterY = node.renderDotY;
+            root.addGraphMask(node.renderX - dotSize / 2, dotCenterY - dotSize / 2, dotSize, dotSize, false);
             const labelWidth = node.width * scale;
             const labelHeight = Theme.wifiNodeLabelHeight * scale;
-            const labelCenterY = node.graphY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
-            root.addGraphMask(node.graphX - labelWidth / 2, labelCenterY - labelHeight / 2,
+            const labelCenterY = node.renderY + centerOffset + (node.dotDiameter + Theme.wifiNodeLabelGap) / 2 * scale;
+            root.addGraphMask(node.renderX - labelWidth / 2, labelCenterY - labelHeight / 2,
                 labelWidth, labelHeight, true);
         }
     }
@@ -415,7 +569,7 @@ Scope {
                 intervalCount++;
             }
         }
-        intervals.sort((a, b) => a[0] - b[0]);
+        root.sortGraphIntervals(intervals);
         let mergedCount = 0;
         for (let i = 0; i < intervals.length; i++) {
             const interval = intervals[i];
@@ -424,19 +578,12 @@ Scope {
             else intervals[mergedCount++] = interval;
         }
         let cursor = 0;
-        const drawPart = (start, end) => {
-            if (end <= start) return;
-            ctx.beginPath();
-            ctx.moveTo(x1 + (x2 - x1) * start, y1 + (y2 - y1) * start);
-            ctx.lineTo(x1 + (x2 - x1) * end, y1 + (y2 - y1) * end);
-            ctx.stroke();
-        };
         for (let i = 0; i < mergedCount; i++) {
             const interval = intervals[i];
-            drawPart(cursor, interval[0]);
+            root.drawGraphSegment(ctx, x1, y1, x2, y2, cursor, interval[0]);
             cursor = Math.max(cursor, interval[1]);
         }
-        drawPart(cursor, 1);
+        root.drawGraphSegment(ctx, x1, y1, x2, y2, cursor, Theme.wifiGraphFullOpacity);
     }
 
     function anchorXFor(node, spreadX, spreadY) {
@@ -481,8 +628,8 @@ Scope {
     function graphFocusOpacity(node) {
         if (!root.hoveredNode) return node.known || node.connected ? Theme.wifiGraphFullOpacity : Theme.wifiGraphUnknownOpacity;
         if (node === root.hoveredNode) return Theme.wifiGraphFullOpacity;
-        const dx = node.graphX - root.hoveredNode.graphX;
-        const dy = node.graphY - root.hoveredNode.graphY;
+        const dx = node.renderX - root.hoveredNode.renderX;
+        const dy = node.renderDotY - root.hoveredNode.renderDotY;
         const limit = Theme.wifiGraphMeshDistance;
         return dx * dx + dy * dy < limit * limit ? Theme.wifiGraphFullOpacity : Theme.wifiGraphFadedOpacity;
     }
@@ -837,10 +984,12 @@ Scope {
         target: Popouts
         function onWifiOpenChanged() {
             if (Popouts.wifiOpen) {
+                root.startWifiIntro();
                 root.resetGraphPan();
                 root.refresh();
                 if (root.wifi) root.wifi.scannerEnabled = true;
             } else {
+                root.stopWifiIntro();
                 root.closeNodeMenu();
                 root.hoveredNode = null;
                 if (root.wifi) root.wifi.scannerEnabled = false;
@@ -920,6 +1069,7 @@ Scope {
             topLeftRadius: 0
             topRightRadius: 0
             color: Theme.bg
+            clip: true
 
             Column {
                 anchors.fill: parent
@@ -929,6 +1079,11 @@ Scope {
                 Item {
                     width: parent.width
                     height: Theme.wifiHeaderHeight
+                    opacity: root.headerIntroProgress
+                    transform: Translate {
+                        y: -Theme.wifiIntroHeaderSlideDistance
+                            * (Theme.wifiGraphFullOpacity - root.headerIntroProgress)
+                    }
 
                     Column {
                         anchors.left: parent.left
@@ -976,6 +1131,10 @@ Scope {
                                     color: Theme.bg
                                     y: (parent.height - height) / 2
                                     x: root.wifiEnabled ? parent.width - width - Theme.wifiToggleInset : Theme.wifiToggleInset
+                                    Behavior on x {
+                                        enabled: Popouts.wifiOpen
+                                        NumberAnimation { duration: Theme.wifiToggleDuration; easing.type: Easing.OutCubic }
+                                    }
                                 }
                             }
 
@@ -1011,7 +1170,9 @@ Scope {
                 Item {
                     id: graphArea
                     width: parent.width
-                    height: parent.height - Theme.wifiHeaderHeight - Theme.gap
+                    // Keep graph coordinates stable while the card clips its entrance.
+                    height: Theme.wifiPopoutHeight - Theme.pad - Theme.pad
+                        - Theme.wifiHeaderHeight - Theme.gap
                     clip: true
 
                     MouseArea {
@@ -1082,6 +1243,46 @@ Scope {
                         }
 
                     Canvas {
+                        id: ambientCanvas
+                        anchors.fill: parent
+                        z: -1
+                        opacity: Theme.wifiAmbientOpacity
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+
+                        // Paint static gradients once, then drift the layer without repainting per frame.
+                        onPaint: {
+                            const ctx = getContext("2d");
+                            ctx.clearRect(0, 0, width, height);
+                            const drawBlob = (origin, radius, tint) => {
+                                const centerX = width * origin.x;
+                                const centerY = height * origin.y;
+                                const gradient = ctx.createRadialGradient(centerX, centerY,
+                                    Theme.wifiAmbientCoreRadius, centerX, centerY, radius);
+                                gradient.addColorStop(0, tint.toString());
+                                gradient.addColorStop(1, Theme.wifiAmbientTransparent.toString());
+                                ctx.fillStyle = gradient;
+                                ctx.fillRect(centerX - radius, centerY - radius,
+                                    radius * Theme.wifiAmbientDiameterMultiplier,
+                                    radius * Theme.wifiAmbientDiameterMultiplier);
+                            };
+                            drawBlob(Theme.wifiAmbientOriginA, Theme.wifiAmbientRadiusA, Theme.wifiAmbientTintA);
+                            drawBlob(Theme.wifiAmbientOriginB, Theme.wifiAmbientRadiusB, Theme.wifiAmbientTintB);
+                            drawBlob(Theme.wifiAmbientOriginC, Theme.wifiAmbientRadiusC, Theme.wifiAmbientTintC);
+                        }
+                    }
+
+                    RotationAnimation {
+                        target: ambientCanvas
+                        property: "rotation"
+                        from: Theme.wifiAmbientRotationStart
+                        to: Theme.wifiAmbientRotationEnd
+                        duration: Theme.wifiAmbientCycleDuration
+                        loops: Animation.Infinite
+                        running: Popouts.wifiOpen
+                    }
+
+                    Canvas {
                         id: graphCanvas
                         anchors.fill: parent
                         z: 0
@@ -1098,17 +1299,17 @@ Scope {
                                 const a = root.graphNodes[i];
                                 for (let j = i + 1; j < root.graphNodes.length; j++) {
                                     const b = root.graphNodes[j];
-                                    const dx = a.graphX - b.graphX;
-                                    const dy = a.graphY - b.graphY;
+                                    const dx = a.renderX - b.renderX;
+                                    const dy = a.renderDotY - b.renderDotY;
                                     const distanceSquared = dx * dx + dy * dy;
                                     const meshDistanceSquared = Theme.wifiGraphMeshDistance * Theme.wifiGraphMeshDistance;
                                     if (distanceSquared >= meshDistanceSquared) continue;
                                     const highlighted = root.hoveredNode === a || root.hoveredNode === b;
-                                    ctx.strokeStyle = (highlighted ? Theme.wifiGraphHoverLine : Theme.wifiMesh).toString();
+                                    ctx.strokeStyle = highlighted ? root.graphHoverStroke : root.graphMeshStroke;
                                     ctx.globalAlpha = root.hoveredNode && !highlighted
                                         ? Theme.wifiGraphDimLineOpacity : Theme.wifiGraphMeshOpacity;
                                     ctx.lineWidth = Theme.wifiGraphMeshLineWidth;
-                                    root.drawGraphLine(ctx, a.graphX, a.graphY, b.graphX, b.graphY);
+                                    root.drawGraphLine(ctx, a.renderX, a.renderDotY, b.renderX, b.renderDotY);
                                 }
                             }
 
@@ -1118,9 +1319,9 @@ Scope {
                                     ctx.strokeStyle = Theme.accent;
                                     ctx.globalAlpha = Theme.wifiGraphFullOpacity;
                                     ctx.lineWidth = Theme.wifiGraphConnectedLineWidth;
-                                    root.drawGraphLine(ctx, width / 2, height / 2,
-                                        width / 2 + (connectedNode.graphX - width / 2) * root.connectedLinkProgress,
-                                        height / 2 + (connectedNode.graphY - height / 2) * root.connectedLinkProgress, false);
+                                    root.drawGraphLine(ctx, root.mainRenderX, root.mainRenderY,
+                                        root.mainRenderX + (connectedNode.renderX - root.mainRenderX) * root.connectedLinkProgress,
+                                        root.mainRenderY + (connectedNode.renderDotY - root.mainRenderY) * root.connectedLinkProgress, false);
                                 }
                             }
                             ctx.globalAlpha = Theme.wifiGraphFullOpacity;
@@ -1132,10 +1333,38 @@ Scope {
                         anchors.fill: parent
                         z: 1
 
+                        Repeater {
+                            model: Theme.wifiScanRippleCount
+
+                            delegate: Rectangle {
+                                required property int index
+                                readonly property real rippleElapsed: root.scanRippleClockMs
+                                    - index * Theme.wifiScanRippleStagger
+                                readonly property real rippleProgress: rippleElapsed < 0 ? 0
+                                    : (rippleElapsed % Theme.wifiScanRippleDuration) / Theme.wifiScanRippleDuration
+                                width: Theme.wifiScanRippleDiameter
+                                height: width
+                                x: root.mainRenderX - width / 2
+                                y: root.mainRenderY - height / 2
+                                radius: width / 2
+                                color: Theme.wifiAmbientTransparent
+                                border.color: Theme.wifiHaloColor
+                                border.width: Theme.wifiGraphLineMaskPadding
+                                visible: Popouts.wifiOpen && root.wifiEnabled && root.connectedNet === null
+                                    && rippleElapsed >= 0
+                                scale: Theme.wifiGraphFullOpacity
+                                    + (Theme.wifiScanRippleMaxScale - Theme.wifiGraphFullOpacity)
+                                        * Math.sin(rippleProgress * Math.PI / 2)
+                                opacity: Theme.wifiScanRippleStartOpacity
+                                    * (Theme.wifiGraphFullOpacity - Math.sin(rippleProgress * Math.PI / 2))
+                            }
+                        }
+
                         Item {
                             id: mainNode
                             z: 1
                             opacity: Theme.wifiGraphFullOpacity
+                            scale: root.mainIntroScale
                             width: Theme.wifiNodeLabelWidth
                             height: Theme.wifiMainNodeDiameter + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight
                             x: (parent.width - width) / 2
@@ -1248,6 +1477,9 @@ Scope {
                         y: root.menuY
                         width: Theme.wifiNodeMenuWidth
                         height: menuContent.implicitHeight + Theme.wifiNodeMenuPadding * 2
+                        opacity: root.menuOpacity
+                        scale: root.menuScaleValue
+                        transformOrigin: root.menuOpenerLeft ? Item.Left : Item.Right
                         radius: Theme.radiusCard
                         color: Theme.wifiNodeMenuBackground
                         border.color: Theme.wifiMesh
@@ -1452,36 +1684,98 @@ Scope {
                             property real velocityX: 0
                             property real velocityY: 0
                             property bool dragging: false
+                            property bool introDrag: false
+                            property bool introSnapped: true
+                            property real introStartMs: 0
+                            readonly property real introT: introSnapped || !root.introRunning
+                                ? Theme.wifiGraphFullOpacity
+                                : Math.max(0, Math.min(Theme.wifiGraphFullOpacity,
+                                    (root.introClockMs - introStartMs) / Theme.wifiIntroNodePositionDuration))
+                            readonly property real introPositionEase: root.easeOutBack(introT, Theme.wifiIntroOvershoot)
+                            readonly property real introOpacity: introSnapped || !root.introRunning
+                                ? Theme.wifiGraphFullOpacity
+                                : root.easeOutQuint((root.introClockMs - introStartMs)
+                                    / Theme.wifiIntroNodeOpacityDuration)
                             property real connectionPulseScale: Theme.wifiNodeDefaultScale
+                            property real haloScale: Theme.wifiHaloBaseScale
                             property Item graphAreaItem: null
                             readonly property real graphX: positionX
                             readonly property real graphY: positionY
+                            readonly property real renderX: root.mainRenderX + (graphX - root.mainRenderX) * introPositionEase
+                            readonly property real renderY: root.mainRenderY + (graphY - root.mainRenderY) * introPositionEase
+                            readonly property real renderDotY: renderY
+                                + (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2 * (Theme.wifiGraphFullOpacity - scale)
                             readonly property real dotDiameter: (Theme.wifiNodeDiameter + signalStrength * Theme.wifiNodeSignalSize)
                                 * (connected ? Theme.wifiNodeConnectedScale : Theme.wifiNodeDefaultScale)
 
                             width: Theme.wifiNodeLabelWidth
                             height: dotDiameter + Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight
-                            x: graphX - width / 2
-                            y: graphY - dotDiameter / 2
-                            opacity: root.wifiEnabled ? root.graphFocusOpacity(node) : Theme.wifiGraphOffOpacity
+                            x: renderX - width / 2
+                            y: renderY - dotDiameter / 2
+                            opacity: (root.wifiEnabled ? root.graphFocusOpacity(node) : Theme.wifiGraphOffOpacity)
+                                * introOpacity
                             scale: root.hoveredNode === node ? Theme.wifiGraphHoverScale
                                 : root.connecting === node ? node.connectionPulseScale : Theme.wifiNodeDefaultScale
                             z: root.hoveredNode === node || dragging ? 3 : 2
-                            Behavior on scale { NumberAnimation { duration: 120 } }
+                            Behavior on scale {
+                                enabled: Popouts.wifiOpen
+                                NumberAnimation { duration: Theme.wifiHoverDuration; easing.type: Easing.OutQuint }
+                            }
+
+                            SequentialAnimation {
+                                running: Popouts.wifiOpen && node.visible && (node.connected || root.connecting === node)
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    target: node
+                                    property: "haloScale"
+                                    from: Theme.wifiHaloBaseScale
+                                    to: Theme.wifiHaloMaxScale
+                                    duration: Theme.wifiHaloHalfCycleDuration
+                                    easing.type: Easing.InOutSine
+                                }
+                                NumberAnimation {
+                                    target: node
+                                    property: "haloScale"
+                                    from: Theme.wifiHaloMaxScale
+                                    to: Theme.wifiHaloBaseScale
+                                    duration: Theme.wifiHaloHalfCycleDuration
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
 
                             SequentialAnimation on connectionPulseScale {
-                                running: root.connecting === node
+                                running: Popouts.wifiOpen && root.connecting === node
                                 loops: Animation.Infinite
                                 NumberAnimation { to: Theme.wifiNodePulseScale; duration: Theme.wifiNodePulseDuration / 2; easing.type: Easing.InOutSine }
                                 NumberAnimation { to: Theme.wifiNodeDefaultScale; duration: Theme.wifiNodePulseDuration / 2; easing.type: Easing.InOutSine }
                             }
 
                             Rectangle {
+                                id: nodeHalo
+                                visible: Popouts.wifiOpen && node.visible && (node.connected || root.connecting === node)
+                                width: node.dotDiameter + Theme.wifiHaloInset * Theme.wifiAmbientDiameterMultiplier
+                                height: width
+                                radius: width / 2
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                y: (node.dotDiameter - height) / 2
+                                scale: node.haloScale
+                                opacity: Theme.wifiHaloOpacity
+                                color: Theme.wifiAmbientTransparent
+                                border.color: Theme.wifiHaloColor
+                                border.width: Theme.wifiGraphLineMaskPadding
+                            }
+
+                            Rectangle {
                                 width: node.dotDiameter
                                 height: node.dotDiameter
                                 radius: node.dotDiameter / 2
-                                color: Theme.wifiNode
+                                color: node.connected ? Theme.wifiNodeConnected
+                                    : nodeMouseArea.containsMouse ? Theme.wifiNodeHover : Theme.wifiNode
                                 anchors.horizontalCenter: parent.horizontalCenter
+                                Behavior on color {
+                                    enabled: Popouts.wifiOpen
+                                    ColorAnimation { duration: Theme.wifiNodeColorDuration }
+                                }
                             }
 
                             Column {
@@ -1558,6 +1852,14 @@ Scope {
                                     if (!crossedThreshold && dx * dx + dy * dy >= dragThreshold * dragThreshold) {
                                         crossedThreshold = true;
                                         node.dragging = true;
+                                        if (!node.introSnapped) {
+                                            const displayedX = node.renderX;
+                                            const displayedY = node.renderY;
+                                            node.positionX = displayedX;
+                                            node.positionY = displayedY;
+                                            node.introSnapped = true;
+                                            node.introDrag = true;
+                                        }
                                     }
                                     if (!node.dragging) return;
                                     const cursor = mapToItem(graphView, mouse.x, mouse.y);
@@ -1578,13 +1880,34 @@ Scope {
                                     if (node.dragging) {
                                         node.dragging = false;
                                         if (node.connected) root.clampConnectedNode(node);
+                                        if (node.introDrag) {
+                                            node.anchorX = node.positionX;
+                                            node.anchorY = node.positionY;
+                                            node.introDrag = false;
+                                        }
                                     } else {
                                         root.onNodeClicked(node);
                                     }
-                                    root.hoveredNode = node;
+                                    root.hoveredNode = containsMouse ? node : null;
                                     graphCanvas.requestPaint();
                                 }
-                                onCanceled: node.dragging = false
+                                onCanceled: {
+                                    if (node.dragging && !node.introSnapped) {
+                                        node.positionX = node.renderX;
+                                        node.positionY = node.renderY;
+                                        node.introSnapped = true;
+                                        node.introDrag = true;
+                                    }
+                                    node.dragging = false;
+                                    if (node.introDrag) {
+                                        if (node.connected) root.clampConnectedNode(node);
+                                        node.anchorX = node.positionX;
+                                        node.anchorY = node.positionY;
+                                        node.introDrag = false;
+                                    }
+                                    root.hoveredNode = containsMouse ? node : null;
+                                    graphCanvas.requestPaint();
+                                }
                             }
                         }
                     }

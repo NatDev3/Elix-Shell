@@ -94,6 +94,52 @@ Singleton {
     readonly property real wifiGraphMeshLineWidth: px(1)
     readonly property real wifiGraphConnectedLineWidth: 1.4
     readonly property int wifiGraphLineMaskPadding: px(1)
+    readonly property int wifiIntroDuration: px(900)
+    readonly property int wifiIntroHeaderDuration: px(200)
+    readonly property int wifiIntroHeaderSlideDistance: px(8)
+    readonly property int wifiIntroMainDuration: px(250)
+    readonly property int wifiIntroNodeStagger: px(30)
+    readonly property int wifiIntroNodePositionDuration: px(600)
+    readonly property int wifiIntroNodeOpacityDuration: px(400)
+    readonly property real wifiIntroOvershoot: 1.7
+    readonly property int wifiIntroQuintPower: 5
+    readonly property int wifiAmbientCycleDuration: px(20000)
+    readonly property real wifiAmbientOpacity: 0.1
+    readonly property point wifiAmbientOriginA: Qt.point(0.22, 0.27)
+    readonly property point wifiAmbientOriginB: Qt.point(0.78, 0.32)
+    readonly property point wifiAmbientOriginC: Qt.point(0.55, 0.82)
+    readonly property int wifiAmbientRadiusA: px(185)
+    readonly property int wifiAmbientRadiusB: px(155)
+    readonly property int wifiAmbientRadiusC: px(135)
+    readonly property int wifiAmbientCoreRadius: px(1)
+    readonly property real wifiAmbientDiameterMultiplier: 2
+    readonly property color wifiAmbientTintA: "#8ca8c0"
+    readonly property color wifiAmbientTintB: "#91a3b8"
+    readonly property color wifiAmbientTintC: "#7d98b2"
+    readonly property color wifiAmbientTransparent: "#008ca8c0"
+    readonly property int wifiAmbientRotationStart: 0
+    readonly property int wifiAmbientRotationEnd: 360
+    readonly property real wifiHaloBaseScale: 1.0
+    readonly property real wifiHaloMaxScale: 1.05
+    readonly property int wifiHaloHalfCycleDuration: px(2000)
+    readonly property int wifiHaloInset: px(10)
+    readonly property color wifiHaloColor: accent
+    readonly property real wifiHaloOpacity: 0.24
+    readonly property int wifiScanRippleCount: 3
+    readonly property int wifiScanRippleDuration: px(2000)
+    readonly property int wifiScanRippleStagger: px(400)
+    readonly property int wifiScanRippleDiameter: px(18)
+    readonly property real wifiScanRippleMaxScale: 2.5
+    readonly property real wifiScanRippleStartOpacity: 0.8
+    readonly property int wifiHoverDuration: px(250)
+    readonly property int wifiToggleDuration: px(250)
+    readonly property int wifiNodeColorDuration: px(200)
+    readonly property color wifiNodeHover: "#718ba3"
+    readonly property color wifiNodeConnected: accent
+    readonly property real wifiMenuClosedScale: 0.8
+    readonly property real wifiMenuOvershoot: 1.5
+    readonly property int wifiMenuScaleDuration: px(400)
+    readonly property int wifiMenuOpacityDuration: px(250)
     readonly property real wifiGraphMeshOpacity: 0.68
     readonly property real wifiGraphFullOpacity: 1.0
     readonly property real wifiGraphUnknownOpacity: 0.45
@@ -130,7 +176,7 @@ Singleton {
     readonly property real wifiGraphFadedOpacity: 0.3
     readonly property real wifiGraphDimLineOpacity: 0.14
     readonly property real wifiGraphDimConnectedOpacity: 0.2
-    readonly property real wifiGraphHoverScale: 1.12
+    readonly property real wifiGraphHoverScale: 1.025
     readonly property color wifiGraphHoverLine: accent
     readonly property int wifiConnectionTimeout: 15000
     readonly property int wifiMockActionDelay: 1000
