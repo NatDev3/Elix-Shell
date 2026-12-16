@@ -32,7 +32,7 @@ Scope {
     property real introDeadlineMs: Theme.wifiIntroDuration
     property bool introRunning: false
     property real scanRippleClockMs: 0
-    readonly property real introProgress: Math.min(Theme.wifiGraphFullOpacity,
+    readonly property real introProgress: Math.min(1,
         root.introClockMs / Theme.wifiIntroDuration)
     readonly property real mainIntroScale: root.easeOutBack(
         root.introProgress * Theme.wifiIntroDuration / Theme.wifiIntroMainDuration,
@@ -144,14 +144,14 @@ Scope {
     }
 
     function easeOutQuint(progress) {
-        const t = Math.max(0, Math.min(Theme.wifiGraphFullOpacity, progress));
-        return Theme.wifiGraphFullOpacity - Math.pow(Theme.wifiGraphFullOpacity - t, Theme.wifiIntroQuintPower);
+        const t = Math.max(0, Math.min(1, progress));
+        return 1 - Math.pow(1 - t, 5);
     }
 
     function easeOutBack(progress, overshoot) {
-        const t = Math.max(0, Math.min(Theme.wifiGraphFullOpacity, progress));
-        const shifted = t - Theme.wifiGraphFullOpacity;
-        return Theme.wifiGraphFullOpacity + (overshoot + Theme.wifiGraphFullOpacity) * shifted * shifted * shifted
+        const t = Math.max(0, Math.min(1, progress));
+        const shifted = t - 1;
+        return 1 + (overshoot + 1) * shifted * shifted * shifted
             + overshoot * shifted * shifted;
     }
 
@@ -189,8 +189,6 @@ Scope {
     function stopWifiIntro() {
         introClockAnimation.stop();
         root.introRunning = false;
-        root.introClockMs = 0;
-        root.introDeadlineMs = Theme.wifiIntroDuration;
     }
 
     onConnectedNetChanged: {
@@ -984,9 +982,9 @@ Scope {
         target: Popouts
         function onWifiOpenChanged() {
             if (Popouts.wifiOpen) {
-                root.startWifiIntro();
                 root.resetGraphPan();
                 root.refresh();
+                root.startWifiIntro();
                 if (root.wifi) root.wifi.scannerEnabled = true;
             } else {
                 root.stopWifiIntro();
@@ -1082,7 +1080,7 @@ Scope {
                     opacity: root.headerIntroProgress
                     transform: Translate {
                         y: -Theme.wifiIntroHeaderSlideDistance
-                            * (Theme.wifiGraphFullOpacity - root.headerIntroProgress)
+                            * (1 - root.headerIntroProgress)
                     }
 
                     Column {
@@ -1258,13 +1256,13 @@ Scope {
                                 const centerX = width * origin.x;
                                 const centerY = height * origin.y;
                                 const gradient = ctx.createRadialGradient(centerX, centerY,
-                                    Theme.wifiAmbientCoreRadius, centerX, centerY, radius);
+                                    0, centerX, centerY, radius);
                                 gradient.addColorStop(0, tint.toString());
                                 gradient.addColorStop(1, Theme.wifiAmbientTransparent.toString());
                                 ctx.fillStyle = gradient;
                                 ctx.fillRect(centerX - radius, centerY - radius,
-                                    radius * Theme.wifiAmbientDiameterMultiplier,
-                                    radius * Theme.wifiAmbientDiameterMultiplier);
+                                    radius * 2,
+                                    radius * 2);
                             };
                             drawBlob(Theme.wifiAmbientOriginA, Theme.wifiAmbientRadiusA, Theme.wifiAmbientTintA);
                             drawBlob(Theme.wifiAmbientOriginB, Theme.wifiAmbientRadiusB, Theme.wifiAmbientTintB);
@@ -1275,8 +1273,8 @@ Scope {
                     RotationAnimation {
                         target: ambientCanvas
                         property: "rotation"
-                        from: Theme.wifiAmbientRotationStart
-                        to: Theme.wifiAmbientRotationEnd
+                        from: 0
+                        to: 360
                         duration: Theme.wifiAmbientCycleDuration
                         loops: Animation.Infinite
                         running: Popouts.wifiOpen
@@ -1338,10 +1336,10 @@ Scope {
 
                             delegate: Rectangle {
                                 required property int index
-                                readonly property real rippleElapsed: root.scanRippleClockMs
-                                    - index * Theme.wifiScanRippleStagger
-                                readonly property real rippleProgress: rippleElapsed < 0 ? 0
-                                    : (rippleElapsed % Theme.wifiScanRippleDuration) / Theme.wifiScanRippleDuration
+                                readonly property real rippleElapsed: (root.scanRippleClockMs
+                                    - index * Theme.wifiScanRippleStagger + Theme.wifiScanRippleDuration)
+                                    % Theme.wifiScanRippleDuration
+                                readonly property real rippleProgress: rippleElapsed / Theme.wifiScanRippleDuration
                                 width: Theme.wifiScanRippleDiameter
                                 height: width
                                 x: root.mainRenderX - width / 2
@@ -1350,13 +1348,12 @@ Scope {
                                 color: Theme.wifiAmbientTransparent
                                 border.color: Theme.wifiHaloColor
                                 border.width: Theme.wifiGraphLineMaskPadding
-                                visible: Popouts.wifiOpen && root.wifiEnabled && root.connectedNet === null
-                                    && rippleElapsed >= 0
-                                scale: Theme.wifiGraphFullOpacity
-                                    + (Theme.wifiScanRippleMaxScale - Theme.wifiGraphFullOpacity)
+                                visible: root.wifiEnabled && root.connectedNet === null
+                                scale: 1
+                                    + (Theme.wifiScanRippleMaxScale - 1)
                                         * Math.sin(rippleProgress * Math.PI / 2)
                                 opacity: Theme.wifiScanRippleStartOpacity
-                                    * (Theme.wifiGraphFullOpacity - Math.sin(rippleProgress * Math.PI / 2))
+                                    * (1 - Math.sin(rippleProgress * Math.PI / 2))
                             }
                         }
 
@@ -1687,24 +1684,24 @@ Scope {
                             property bool introDrag: false
                             property bool introSnapped: true
                             property real introStartMs: 0
-                            readonly property real introT: introSnapped || !root.introRunning
-                                ? Theme.wifiGraphFullOpacity
-                                : Math.max(0, Math.min(Theme.wifiGraphFullOpacity,
+                            readonly property real introT: introSnapped
+                                ? 1
+                                : Math.max(0, Math.min(1,
                                     (root.introClockMs - introStartMs) / Theme.wifiIntroNodePositionDuration))
                             readonly property real introPositionEase: root.easeOutBack(introT, Theme.wifiIntroOvershoot)
-                            readonly property real introOpacity: introSnapped || !root.introRunning
-                                ? Theme.wifiGraphFullOpacity
+                            readonly property real introOpacity: introSnapped
+                                ? 1
                                 : root.easeOutQuint((root.introClockMs - introStartMs)
                                     / Theme.wifiIntroNodeOpacityDuration)
                             property real connectionPulseScale: Theme.wifiNodeDefaultScale
-                            property real haloScale: Theme.wifiHaloBaseScale
+                            property real haloScale: 1
                             property Item graphAreaItem: null
                             readonly property real graphX: positionX
                             readonly property real graphY: positionY
                             readonly property real renderX: root.mainRenderX + (graphX - root.mainRenderX) * introPositionEase
                             readonly property real renderY: root.mainRenderY + (graphY - root.mainRenderY) * introPositionEase
                             readonly property real renderDotY: renderY
-                                + (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2 * (Theme.wifiGraphFullOpacity - scale)
+                                + (Theme.wifiNodeLabelGap + Theme.wifiNodeLabelHeight) / 2 * (1 - scale)
                             readonly property real dotDiameter: (Theme.wifiNodeDiameter + signalStrength * Theme.wifiNodeSignalSize)
                                 * (connected ? Theme.wifiNodeConnectedScale : Theme.wifiNodeDefaultScale)
 
@@ -1728,7 +1725,7 @@ Scope {
                                 NumberAnimation {
                                     target: node
                                     property: "haloScale"
-                                    from: Theme.wifiHaloBaseScale
+                                    from: 1
                                     to: Theme.wifiHaloMaxScale
                                     duration: Theme.wifiHaloHalfCycleDuration
                                     easing.type: Easing.InOutSine
@@ -1737,7 +1734,7 @@ Scope {
                                     target: node
                                     property: "haloScale"
                                     from: Theme.wifiHaloMaxScale
-                                    to: Theme.wifiHaloBaseScale
+                                    to: 1
                                     duration: Theme.wifiHaloHalfCycleDuration
                                     easing.type: Easing.InOutSine
                                 }
@@ -1752,8 +1749,8 @@ Scope {
 
                             Rectangle {
                                 id: nodeHalo
-                                visible: Popouts.wifiOpen && node.visible && (node.connected || root.connecting === node)
-                                width: node.dotDiameter + Theme.wifiHaloInset * Theme.wifiAmbientDiameterMultiplier
+                                visible: node.visible && (node.connected || root.connecting === node)
+                                width: node.dotDiameter + Theme.wifiHaloInset * 2
                                 height: width
                                 radius: width / 2
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -1918,6 +1915,7 @@ Scope {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.verticalCenterOffset: Theme.wifiMainNodeDiameter / 2
                             + Theme.wifiMainLabelGap + Theme.wifiMainLabelHeight + Theme.gap
+                        opacity: root.headerIntroProgress
                         visible: root.sorted.length === 0
                         text: !root.wifiDeviceAvailable ? "No Wi-Fi adapter found"
                             : root.wifiEnabled ? "No networks found" : "Wi-Fi is off"
